@@ -360,8 +360,19 @@ final class AppModel: ObservableObject {
     }
   }
 
-  func logMove(routine: String, quick: Bool, moves: [[String: AnyEncodable]]) async -> Bool {
+  func swapEvening(_ routine: String) async {
+    do {
+      moveDay = try await api.swapEvening(routine)
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  func logMove(routine: String, quick: Bool, moves: [[String: AnyEncodable]], note: String? = nil) async -> Bool {
     var body: [String: AnyEncodable] = ["routine": AnyEncodable(routine), "quick": AnyEncodable(quick)]
+    if let note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      body["note"] = AnyEncodable(note.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
     if !moves.isEmpty { body["moves"] = AnyEncodable(moves) }
     do {
       let _: LoggedMoveSession = try await api.logMove(body)

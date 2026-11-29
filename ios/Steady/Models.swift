@@ -282,6 +282,12 @@ struct MoveDay: Codable, Hashable {
   var weekLine: String
   var moveLine: String
   var swingSets: Int
+  var eveningAlternate: EveningChoice?
+}
+
+struct EveningChoice: Codable, Hashable {
+  var routineId: String
+  var title: String
 }
 
 struct CatalogMove: Codable, Hashable, Identifiable {

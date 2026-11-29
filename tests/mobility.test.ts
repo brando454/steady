@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MemoryMobility } from "../src/server/mobility/memory";
+import { day, setEveningToday } from "../src/server/mobility/service";
 import {
   breakItems,
   doseLine,
@@ -62,6 +64,15 @@ test("per-side holds switch for three seconds, and a tap skips the switch", () =
   assert.equal(doorway?.durationSec, 30);
   assert.equal(doorway?.perSide, true);
   assert.equal(ROUTINES.find((routine) => routine.id === "hips")?.moves.find((move) => move.id === "goblet-squat-hold")?.perSide, false);
+});
+
+test("an evening swap changes today and leaves the weekly default", async () => {
+  const repo = new MemoryMobility();
+  const monday = await setEveningToday(repo, { date: "2026-11-16", routine: "evening_upper" });
+  assert.equal(monday.evening[0]?.routineId, "evening_upper");
+  assert.equal(monday.eveningAlternate?.routineId, "evening_hips");
+  const wednesday = await day(repo, "2026-11-18");
+  assert.equal(wednesday.evening[0]?.routineId, "evening_hips");
 });
 
 test("dose lines stay short and do not repeat a per-side label", () => {

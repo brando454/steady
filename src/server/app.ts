@@ -6,7 +6,7 @@ import { attachAbbl } from "./abbl/mount";
 import { PgAbblStore } from "./abbl/pg";
 import { attachSteadyPublic, attachSteadyTokens } from "./steady/mount";
 import { PgSteadyStore } from "./steady/pg-store";
-import { appMobilityCatalog, deleteMobility, editMobility, listDeletedMobility, listMobility, logMobility, mobilityDay, mobilityRepo, restoreMobility, setMobilitySchedule, updateMobilityRoutine } from "./mobility";
+import { appMobilityCatalog, deleteMobility, editMobility, listDeletedMobility, listMobility, logMobility, mobilityDay, mobilityRepo, restoreMobility, setEveningToday, setMobilitySchedule, updateMobilityRoutine } from "./mobility";
 import {
   COOKIE,
   clearCookie,
@@ -246,6 +246,7 @@ export function createApp(passcode: string) {
   app.get("/api/mobility/sessions", asyncRoute(async (req, res) => res.json(await listMobility(req.query.from, req.query.to))));
   app.get("/api/mobility/deleted", asyncRoute(async (_req, res) => res.json(await listDeletedMobility())));
   app.put("/api/mobility/schedule", asyncRoute(async (req, res) => res.json(await setMobilitySchedule(req.body ?? {}))));
+  app.post("/api/mobility/evening", asyncRoute(async (req, res) => res.json(await setEveningToday(req.body ?? {}))));
   app.put("/api/mobility/routines/:id", asyncRoute(async (req, res) => res.json(await updateMobilityRoutine(req.params.id, req.body ?? {}))));
   app.post("/api/mobility", asyncRoute(async (req, res) => res.status(201).json(await logMobility(req.body ?? {}))));
   app.post("/api/mobility/:id/restore", asyncRoute(async (req, res) => res.json(await restoreMobility(req.params.id))));

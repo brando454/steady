@@ -27,6 +27,8 @@ export interface MobilityRepo {
   getPlan(): Promise<MobilityPlan>;
   saveRoutine(routine: Routine, options?: { midday?: boolean; sortOrder?: number }): Promise<void>;
   saveSchedule(input: { evening?: Array<string | null>; midday?: string[] }): Promise<void>;
+  dayOverride(date: string): Promise<string | null>;
+  setDayOverride(date: string, routine: string | null): Promise<void>;
   listSessions(start: string, end: string): Promise<MobilitySession[]>;
   getSession(id: string): Promise<MobilitySession | null>;
   logSession(input: {

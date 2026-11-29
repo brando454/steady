@@ -7,6 +7,7 @@ type Stored = MobilitySession & { createdAt: number; deletedAt: string | null };
 export class MemoryMobility implements MobilityRepo {
   plan: MobilityPlan;
   private sessions: Stored[] = [];
+  private overrides = new Map<string, string>();
 
   constructor(plan?: MobilityPlan) {
     this.plan = plan ?? defaultPlan();
@@ -32,6 +33,15 @@ export class MemoryMobility implements MobilityRepo {
   async saveSchedule(input: { evening?: Array<string | null>; midday?: string[] }): Promise<void> {
     if (input.evening) this.plan.evening = [...input.evening];
     if (input.midday) this.plan.midday = [...input.midday];
+  }
+
+  async dayOverride(date: string): Promise<string | null> {
+    return this.overrides.get(date) ?? null;
+  }
+
+  async setDayOverride(date: string, routine: string | null): Promise<void> {
+    if (routine == null) this.overrides.delete(date);
+    else this.overrides.set(date, routine);
   }
 
   async getSession(id: string): Promise<MobilitySession | null> {

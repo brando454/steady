@@ -14,3 +14,4 @@ export const mobilityCatalog = () => svc.catalog(mobilityRepo);
 export const appMobilityCatalog = () => svc.appCatalog(mobilityRepo);
 export const updateMobilityRoutine = (id: string, body: Record<string, unknown>) => svc.updateRoutine(mobilityRepo, id, body);
 export const setMobilitySchedule = (body: Record<string, unknown>) => svc.setSchedule(mobilityRepo, body);
+export const setEveningToday = (body: Record<string, unknown>) => svc.setEveningToday(mobilityRepo, body);

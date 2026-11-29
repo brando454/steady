@@ -164,6 +164,9 @@ body.logging .main {
 }
 .chip.next { background: var(--accent-soft); color: var(--accent); }
 .timer { font-size: 48px; font-weight: 300; font-variant-numeric: tabular-nums; }
+.ring-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ring { width: 180px; height: 180px; border-radius: 50%; display: grid; place-items: center; }
+.ring span { width: 156px; height: 156px; border-radius: 50%; background: var(--card); display: grid; place-items: center; font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .kicker {
   color: var(--muted);
   font-size: 12px;

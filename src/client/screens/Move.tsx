@@ -23,6 +23,7 @@ type DayView = {
   date: string;
   breaks: MenuItem[];
   evening: MenuItem[];
+  eveningAlternate?: { routineId: string; title: string } | null;
   middayOptional?: boolean;
   weekLine: string;
   swingSets: number;
@@ -65,6 +66,15 @@ function MoveDay() {
       .catch((err) => setError(messageOf(err)));
   }, []);
 
+  async function swap(routine: string) {
+    setError(null);
+    try {
+      setDay(await api<DayView>("/api/mobility/evening", { method: "POST", body: JSON.stringify({ routine }) }));
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }
+
   async function quick(routine: string) {
     setError(null);
     try {
@@ -86,6 +96,11 @@ function MoveDay() {
           <p className="quiet">{day.weekLine}</p>
           <Block title="Midday" items={day.breaks} optional={day.middayOptional === true} empty="No break scheduled today." />
           <Block title="Evening" items={day.evening} optional={false} empty="Nothing scheduled. Log one if you did it." />
+          {day.eveningAlternate && (
+            <button type="button" className="linkish" onClick={() => void swap(day.eveningAlternate!.routineId)}>
+              Swap to {day.eveningAlternate.title}
+            </button>
+          )}
           <button type="button" className="secondary" onClick={() => setOpen((value) => !value)}>
             Log a break you already did
           </button>
@@ -171,11 +186,29 @@ function RoutineScreen({ routineId }: { routineId: string }) {
   return <Walkthrough routine={routine} />;
 }
 
+function Ring({ seconds, total, caption }: { seconds: number; total: number; caption: string }) {
+  const frac = total <= 0 ? 0 : Math.min(1, seconds / total);
+  const label = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return (
+    <div className="ring-wrap">
+      <div className="ring" style={{ background: `conic-gradient(var(--accent) ${frac * 360}deg, var(--fill) 0)` }}>
+        <span>{label}</span>
+      </div>
+      <p className="quiet">{caption}</p>
+    </div>
+  );
+}
+
 function Walkthrough({ routine }: { routine: Routine }) {
   const [index, setIndex] = useState(0);
   const [phase, setPhase] = useState<"first" | "switch" | "second">("first");
   const [left, setLeft] = useState(0);
+  const [budget, setBudget] = useState(0);
   const [running, setRunning] = useState(false);
+  const [restPaused, setRestPaused] = useState(false);
+  const [note, setNote] = useState("");
+  const [addingNote, setAddingNote] = useState(false);
+  const [reading, setReading] = useState<{ mgdl: number; arrow?: string; label?: string } | null>(null);
   const [reps, setReps] = useState(routine.moves[0]?.targetReps == null ? "" : String(routine.moves[0].targetReps));
   const [setNumber, setSetNumber] = useState(0);
   const [logged, setLogged] = useState<LoggedMove[]>([]);
@@ -187,10 +220,10 @@ function Walkthrough({ routine }: { routine: Routine }) {
     if (!running && rest <= 0) return;
     const id = window.setInterval(() => {
       setLeft((value) => (running && value > 0 ? value - 1 : value));
-      setRest((value) => (value > 0 ? value - 1 : value));
+      setRest((value) => (!restPaused && value > 0 ? value - 1 : value));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [running, rest > 0]);
+  }, [running, restPaused, rest > 0]);
 
   const move = routine.moves[index];
 
@@ -209,6 +242,17 @@ function Walkthrough({ routine }: { routine: Routine }) {
     }
     setRunning(false);
   }, [left, running, phase, move]);
+
+  useEffect(() => {
+    if (!finished) return;
+    api<{ mgdl?: number; arrow?: string; label?: string; available?: boolean; reason?: string }>("/api/glucose")
+      .then((data) => {
+        if (data.mgdl != null && (data.available || data.reason === "stale")) {
+          setReading({ mgdl: data.mgdl, arrow: data.arrow, label: data.label });
+        }
+      })
+      .catch(() => undefined);
+  }, [finished]);
 
   function arm(next: CatalogMove) {
     setPhase("first");
@@ -235,7 +279,7 @@ function Walkthrough({ routine }: { routine: Routine }) {
   async function save() {
     if (logged.length === 0) return;
     try {
-      await api("/api/mobility", { method: "POST", body: JSON.stringify({ routine: routine.id, moves: logged }) });
+      await api("/api/mobility", { method: "POST", body: JSON.stringify({ routine: routine.id, moves: logged, note: note.trim() || undefined }) });
       window.history.pushState({}, "", "/move");
       window.dispatchEvent(new PopStateEvent("popstate"));
     } catch (err) {
@@ -247,8 +291,23 @@ function Walkthrough({ routine }: { routine: Routine }) {
     return (
       <>
         <a href="/move">Move</a>
-        <h1>Done</h1>
-        <p className="quiet">{routineTitle(routine.id, routine.title)}</p>
+        <h1>{routineTitle(routine.id, routine.title)} done</h1>
+        <p className="quiet">{routineSummary(routine)}</p>
+        {reading && (
+          <p className="quiet">
+            {Math.round(reading.mgdl)} mg/dL {reading.arrow ?? ""} {reading.label ?? ""}
+          </p>
+        )}
+        {addingNote ? (
+          <label className="field">
+            <span>Note</span>
+            <input value={note} onChange={(event) => setNote(event.target.value)} />
+          </label>
+        ) : (
+          <button type="button" className="linkish" onClick={() => setAddingNote(true)}>
+            Add a note
+          </button>
+        )}
         <button type="button" className="primary" disabled={logged.length === 0} onClick={() => void save()}>
           Save
         </button>
@@ -263,6 +322,11 @@ function Walkthrough({ routine }: { routine: Routine }) {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   }
 
+  function nudge(delta: number) {
+    setLeft((value) => Math.max(0, value + delta));
+    setBudget((value) => Math.max(0, value + delta));
+  }
+
   return (
     <>
       <a href="/move">Move</a>
@@ -270,7 +334,18 @@ function Walkthrough({ routine }: { routine: Routine }) {
       {rest > 0 ? (
         <section className="card">
           <h2>Rest</h2>
-          <p className="timer">{clock(rest)}</p>
+          <Ring seconds={rest} total={Math.max(rest, 60)} caption={`of ${clock(60)}`} />
+          <div className="split">
+            <button type="button" className="secondary" onClick={() => setRest((value) => Math.max(0, value - 15))}>
+              −15s
+            </button>
+            <button type="button" className="secondary" onClick={() => setRestPaused((value) => !value)}>
+              {restPaused ? "Resume" : "Pause"}
+            </button>
+            <button type="button" className="secondary" onClick={() => setRest((value) => value + 15)}>
+              +15s
+            </button>
+          </div>
           <button type="button" className="secondary" onClick={() => setRest(0)}>
             Skip rest
           </button>
@@ -306,14 +381,16 @@ function Walkthrough({ routine }: { routine: Routine }) {
           {cueLine(move) && phase !== "switch" && <p className="quiet">{cueLine(move)}</p>}
           {move.kind === "timed" && phase === "switch" && (
             <>
-              <p className="timer">{clock(left)}</p>
+              <Ring seconds={left} total={SWITCH_SIDES_SEC} caption="Switch sides" />
               <button
                 type="button"
                 className="secondary"
                 onClick={() => {
+                  const duration = move.durationSec ?? 0;
                   setPhase("second");
-                  setLeft(move.durationSec ?? 0);
-                  setRunning((move.durationSec ?? 0) > 0);
+                  setLeft(duration);
+                  setBudget(duration);
+                  setRunning(duration > 0);
                 }}
               >
                 Skip switch
@@ -322,7 +399,24 @@ function Walkthrough({ routine }: { routine: Routine }) {
           )}
           {move.kind === "timed" && phase !== "switch" && (
             <>
-              <p className="timer">{running || left > 0 ? clock(left) : move.durationSec ? clock(move.durationSec) : "Hold"}</p>
+              <Ring
+                seconds={running || left > 0 ? left : (move.durationSec ?? 0)}
+                total={Math.max(budget, left, move.durationSec ?? 1)}
+                caption={move.perSide ? (phase === "second" ? "Right side" : "Left side") : doseLine(move)}
+              />
+              {running && (
+                <div className="split">
+                  <button type="button" className="secondary" onClick={() => nudge(-15)}>
+                    −15s
+                  </button>
+                  <button type="button" className="secondary" onClick={() => setRunning(false)}>
+                    Pause
+                  </button>
+                  <button type="button" className="secondary" onClick={() => nudge(15)}>
+                    +15s
+                  </button>
+                </div>
+              )}
               {running ? (
                 <button
                   type="button"
@@ -331,6 +425,7 @@ function Walkthrough({ routine }: { routine: Routine }) {
                     if (move.perSide && phase === "first") {
                       setPhase("switch");
                       setLeft(SWITCH_SIDES_SEC);
+                      setBudget(SWITCH_SIDES_SEC);
                       setRunning(true);
                       return;
                     }
@@ -340,27 +435,44 @@ function Walkthrough({ routine }: { routine: Routine }) {
                 >
                   {move.perSide && phase === "first" ? "Side done" : "Done"}
                 </button>
-              ) : phase === "first" && (move.durationSec ?? 0) > 0 ? (
+              ) : phase === "first" && left === 0 && (move.durationSec ?? 0) > 0 ? (
                 <button
                   type="button"
                   className="primary"
                   onClick={() => {
-                    setLeft(move.durationSec ?? 0);
-                    setRunning((move.durationSec ?? 0) > 0);
+                    const duration = move.durationSec ?? 0;
+                    setLeft(duration);
+                    setBudget(duration);
+                    setRunning(duration > 0);
                   }}
                 >
                   Start timer
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() =>
-                    advance({ moveId: move.id, name: move.name, completed: true, sets: move.sets, reps: null, durationSec: move.durationSec, weightLb: move.weightLb, perSide: move.perSide })
-                  }
-                >
-                  Done
-                </button>
+                <>
+                  {left > 0 && (
+                    <div className="split">
+                      <button type="button" className="secondary" onClick={() => nudge(-15)}>
+                        −15s
+                      </button>
+                      <button type="button" className="secondary" onClick={() => setRunning(true)}>
+                        Resume
+                      </button>
+                      <button type="button" className="secondary" onClick={() => nudge(15)}>
+                        +15s
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() =>
+                      advance({ moveId: move.id, name: move.name, completed: true, sets: move.sets, reps: null, durationSec: move.durationSec, weightLb: move.weightLb, perSide: move.perSide })
+                    }
+                  >
+                    Done
+                  </button>
+                </>
               )}
             </>
           )}
