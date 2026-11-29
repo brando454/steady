@@ -218,6 +218,32 @@ CREATE TABLE IF NOT EXISTS steady_mcp_audit (
   client_name text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS mobility_sessions (
+  id uuid PRIMARY KEY,
+  kind text NOT NULL,
+  routine text NOT NULL,
+  session_date date NOT NULL,
+  note text,
+  completed_at timestamptz,
+  source_kind text,
+  source_client text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS mobility_moves (
+  id uuid PRIMARY KEY,
+  session_id uuid NOT NULL REFERENCES mobility_sessions(id) ON DELETE CASCADE,
+  move_id text NOT NULL,
+  name text NOT NULL,
+  sort_order integer NOT NULL,
+  completed boolean NOT NULL DEFAULT false,
+  sets integer,
+  reps numeric,
+  duration_sec integer,
+  weight_lb numeric,
+  per_side boolean NOT NULL DEFAULT false
+);
 `;
 
 export async function migrate(): Promise<void> {

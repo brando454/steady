@@ -80,10 +80,6 @@ export function SettingsScreen({ onLock }: { onLock: () => void }) {
         method: "PUT",
         body: JSON.stringify({
           displayName: form.displayName,
-          calories: Number(form.calories),
-          protein: Number(form.protein),
-          carbs: Number(form.carbs),
-          fat: Number(form.fat),
           weightLb: Number(form.weightLb),
           rampStart: form.rampStart,
           rampWeek1: Number(form.rampWeek1),
@@ -145,22 +141,6 @@ export function SettingsScreen({ onLock }: { onLock: () => void }) {
       <label className="field">
         <span>Name</span>
         <input value={form.displayName} onChange={(event) => patch({ displayName: event.target.value })} />
-      </label>
-      <label className="field">
-        <span>Calories</span>
-        <input inputMode="numeric" value={form.calories} onChange={(event) => patch({ calories: event.target.value })} />
-      </label>
-      <label className="field">
-        <span>Protein (g)</span>
-        <input inputMode="numeric" value={form.protein} onChange={(event) => patch({ protein: event.target.value })} />
-      </label>
-      <label className="field">
-        <span>Carbs (g)</span>
-        <input inputMode="numeric" value={form.carbs} onChange={(event) => patch({ carbs: event.target.value })} />
-      </label>
-      <label className="field">
-        <span>Fat (g)</span>
-        <input inputMode="numeric" value={form.fat} onChange={(event) => patch({ fat: event.target.value })} />
       </label>
       <label className="field">
         <span>Weight goal (lb)</span>

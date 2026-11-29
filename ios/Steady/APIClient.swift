@@ -84,6 +84,9 @@ final class APIClient {
   }
   func history() async throws -> [HistoryItem] { try await send("GET", "/api/history") }
   func exerciseHistory(_ id: String) async throws -> ExerciseHistory { try await send("GET", "/api/exercises/\(enc(id))/history") }
+  func moveDay() async throws -> MoveDay { try await send("GET", "/api/mobility") }
+  func moveCatalog() async throws -> MoveCatalog { try await send("GET", "/api/mobility/catalog") }
+  func logMove(_ body: [String: AnyEncodable]) async throws -> LoggedMoveSession { try await send("POST", "/api/mobility", body: body) }
   func meals(date: String?) async throws -> FoodDay {
     let query = date.flatMap { $0.isEmpty ? nil : "?date=\($0)" } ?? ""
     return try await send("GET", "/api/meals\(query)")

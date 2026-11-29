@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, setLockHandler } from "./api";
-import { FoodScreen } from "./screens/Food";
+import { MoveScreen } from "./screens/Move";
 import { ExerciseScreen, HistoryScreen } from "./screens/History";
 import { Lock } from "./screens/Lock";
 import { SessionScreen } from "./screens/Session";
@@ -12,10 +12,10 @@ import { WeightScreen } from "./screens/Weight";
 import { armRestore, beginMainScrollHold, centerInMain, dropScroll, releaseMainScrollHold, scrollHoldGeneration } from "./scroll";
 import { Providers } from "./ui";
 
-type Tab = "today" | "workout" | "food" | "weight";
+type Tab = "today" | "workout" | "move" | "weight";
 
 function tabFor(path: string): Tab {
-  if (path.startsWith("/food")) return "food";
+  if (path.startsWith("/move") || path.startsWith("/food")) return "move";
   if (path.startsWith("/weight")) return "weight";
   if (
     path.startsWith("/workout") ||
@@ -45,7 +45,7 @@ function Screen({
     return <SwapScreen sessionId={parts[2]} sxId={parts[4]} />;
   }
   if (parts[0] === "workout" && parts[1] === "session" && parts[2]) return <SessionScreen sessionId={parts[2]} />;
-  if (path === "/food" || path.startsWith("/food")) return <FoodScreen search={search} />;
+  if (path === "/move" || path.startsWith("/move") || path === "/food" || path.startsWith("/food")) return <MoveScreen path={path} />;
   if (path === "/weight") return <WeightScreen />;
   if (path === "/history") return <HistoryScreen />;
   if (parts[0] === "exercise" && parts[1]) {
@@ -151,7 +151,7 @@ export function App() {
   const tabs: { id: Tab; href: string; label: string }[] = [
     { id: "today", href: "/", label: "Today" },
     { id: "workout", href: "/workout", label: "Workout" },
-    { id: "food", href: "/food", label: "Food" },
+    { id: "move", href: "/move", label: "Move" },
     { id: "weight", href: "/weight", label: "Weight" },
   ];
 

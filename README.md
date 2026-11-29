@@ -129,7 +129,7 @@ curl -sS \
 }
 ```
 
-`widgets/steady-widget.js` is a Scriptable script for a small or medium home-screen widget. Paste `WIDGET_TOKEN` into `TOKEN` at the top. A tap opens the Food tab at `https://steady-re7n.onrender.com/food`. The app uses the URL path, not a hash, so `/food` is the Food tab and `/#/food` is not.
+`widgets/steady-widget.js` is a Scriptable script for a small or medium home-screen widget. Paste `WIDGET_TOKEN` into `TOKEN` at the top. A tap opens Move at `https://steady-re7n.onrender.com/move`. The app uses the URL path, not a hash.
 
 ## Glucose
 
@@ -182,7 +182,7 @@ The passcode is checked once. A valid login sets an HttpOnly cookie (`steady_ses
 
 The native app is in `ios/`. It talks to the same Render service, keeps the passcode in the Keychain, and can log a workout while the gym has no signal. The phone does not write to Nightscout, Loop, or HealthKit. Meal Notes, when `NIGHTSCOUT_WRITE_TOKEN` is set, are posted by the server after the phone uploads the meal. A finished workout shows the same glucose summary as the phone site once the server sends it: start, end, average, lowest during, and the lowest in the two hours after, plus a small sparkline. A logged meal shows the three-hour meal summary, and the Food tab shows the day graph. mg/dL only.
 
-The home-screen widget is small and medium. A tap opens Food (`steady://food`). The rest timer can show a Live Activity and plays one short ding when rest ends. With the app open, that ding is paired with one success haptic. On the lock screen, the notification plays the same ding and vibrates according to the phone's settings.
+The home-screen widget is small and medium. A tap opens Move (`steady://move`). The rest timer can show a Live Activity and plays one short ding when rest ends. With the app open, that ding is paired with one success haptic. On the lock screen, the notification plays the same ding and vibrates according to the phone's settings.
 
 ### One-time Apple and GitHub setup
 

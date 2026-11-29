@@ -1,9 +1,9 @@
 // Variables used by Scriptable.
 // These must be at the very top of the file. Do not edit.
-// icon-color: deep-blue; icon-glyph: utensils;
+// icon-color: deep-blue; icon-glyph: figure-walk;
 const TOKEN = "PASTE_TOKEN";
 const API_URL = "https://steady-re7n.onrender.com/api/widget/today";
-const FOOD_URL = "https://steady-re7n.onrender.com/food";
+const MOVE_URL = "https://steady-re7n.onrender.com/move";
 
 const SMALL = config.widgetFamily === "small";
 const PAD = 16;
@@ -213,6 +213,21 @@ function footnote(parent, iso, center) {
   return note;
 }
 
+function renderMove(widget, data) {
+  widget.addSpacer();
+  const title = widget.addText("Move today");
+  title.font = Font.lightSystemFont(13);
+  title.textColor = MUTED;
+  widget.addSpacer(6);
+  const line = widget.addText(data.line || "Open Move");
+  line.font = Font.semiboldSystemFont(SMALL ? 17 : 20);
+  line.textColor = TEXT;
+  line.lineLimit = 3;
+  widget.addSpacer();
+  footnote(widget, data.updatedAt, false);
+  widget.addSpacer();
+}
+
 function renderMedium(widget, data) {
   const bounds = widgetPoints("medium");
   const innerW = bounds.width - PAD * 2;
@@ -296,7 +311,7 @@ function renderError(widget, message) {
 
 const widget = new ListWidget();
 widget.backgroundColor = CARD;
-widget.url = FOOD_URL;
+widget.url = MOVE_URL;
 function civilToday() {
   const now = new Date();
   const month = String(now.getMonth() + 1).padStart(2, "0");
@@ -312,14 +327,7 @@ function nextLocalMidnight() {
 
 function asThisDay(data) {
   if (!data || !data.date || data.date === civilToday()) return data;
-  return {
-    ...data,
-    date: civilToday(),
-    calories: { eaten: 0, target: data.calories.target, left: data.calories.target },
-    protein: { eaten: 0, target: data.protein.target },
-    carbs: { eaten: 0, target: data.carbs.target },
-    fat: { eaten: 0, target: data.fat.target },
-  };
+  return { ...data, date: civilToday(), line: "Move today", breaks: 0, evenings: 0 };
 }
 
 const quarterHour = new Date(Date.now() + 15 * 60 * 1000);
@@ -337,12 +345,10 @@ if (!TOKEN || TOKEN === "PASTE_TOKEN") {
     request.timeoutInterval = 20;
     const data = await request.loadJSON();
     const status = request.response?.statusCode ?? 0;
-    if (status !== 200 || !data || data.calories == null || data.protein == null) {
+    if (status !== 200 || !data || typeof data.line !== "string") {
       throw new Error("refresh failed");
     }
-    const today = asThisDay(data);
-    if (SMALL) renderSmall(widget, today);
-    else renderMedium(widget, today);
+    renderMove(widget, asThisDay(data));
   } catch {
     renderError(widget, "Couldn't refresh today.");
   }

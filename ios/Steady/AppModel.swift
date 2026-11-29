@@ -7,13 +7,13 @@ import UserNotifications
 import WidgetKit
 
 enum AppTab: String, CaseIterable, Identifiable {
-  case today, workout, food, weight
+  case today, workout, move, weight
   var id: String { rawValue }
   var title: String {
     switch self {
     case .today: return "Today"
     case .workout: return "Workout"
-    case .food: return "Food"
+    case .move: return "Move"
     case .weight: return "Weight"
     }
   }
@@ -51,6 +51,7 @@ final class AppModel: ObservableObject {
   @Published var currentSetId: String?
   @Published var freshPr: Set<String> = []
   @Published var food: FoodDay?
+  @Published var moveDay: MoveDay?
   @Published var weights: WeightChart?
   @Published var history: [HistoryItem]?
   @Published var exercisePage: ExerciseHistory?
@@ -173,7 +174,7 @@ final class AppModel: ObservableObject {
 
   func open(url: URL) {
     switch url.host?.lowercased() {
-    case "food": tab = .food
+    case "food", "move": tab = .move
     case "workout": tab = .workout
     case "weight": tab = .weight
     default: tab = .today
@@ -184,7 +185,7 @@ final class AppModel: ObservableObject {
     await refreshToday()
     await refreshProgram()
     await refreshWeek()
-    await loadFood(date: nil)
+    await loadMove()
     await loadWeights()
     await loadSettings()
     await sync()
@@ -349,6 +350,30 @@ final class AppModel: ObservableObject {
   func skipExercise(id: String, pair: Bool) { enqueue { await self.skipExerciseNow(id, pair: pair, skipped: true) } }
   func unskipExercise(id: String, pair: Bool) { enqueue { await self.skipExerciseNow(id, pair: pair, skipped: false) } }
 
+  func loadMove() async {
+    do {
+      moveDay = try await api.moveDay()
+    } catch APIError.offline {
+      online = false
+    } catch {
+      if moveDay == nil { banner = error.localizedDescription }
+    }
+  }
+
+  func logMove(routine: String, quick: Bool, moves: [[String: AnyEncodable]]) async -> Bool {
+    var body: [String: AnyEncodable] = ["routine": AnyEncodable(routine), "quick": AnyEncodable(quick)]
+    if !moves.isEmpty { body["moves"] = AnyEncodable(moves) }
+    do {
+      let _: LoggedMoveSession = try await api.logMove(body)
+      await loadMove()
+      await refreshToday()
+      return true
+    } catch {
+      banner = error.localizedDescription
+      return false
+    }
+  }
+
   func loadFood(date requested: String?) async {
     let day = requested?.isEmpty == false ? requested! : Boise.civil()
     if food?.date != day { food = cachedFood(day) }
@@ -438,9 +463,9 @@ final class AppModel: ObservableObject {
     }
   }
 
-  func saveSettings(displayName: String, calories: Double, protein: Double, carbs: Double, fat: Double, weightLb: Double, rampStart: String, week1: Int, week2: Int) {
+  func saveSettings(displayName: String, weightLb: Double, rampStart: String, week1: Int, week2: Int) {
     enqueue {
-      await self.saveSettingsNow(displayName: displayName, calories: calories, protein: protein, carbs: carbs, fat: fat, weightLb: weightLb, rampStart: rampStart, week1: week1, week2: week2)
+      await self.saveSettingsNow(displayName: displayName, weightLb: weightLb, rampStart: rampStart, week1: week1, week2: week2)
     }
   }
 
@@ -902,13 +927,9 @@ final class AppModel: ObservableObject {
     }
   }
 
-  private func saveSettingsNow(displayName: String, calories: Double, protein: Double, carbs: Double, fat: Double, weightLb: Double, rampStart: String, week1: Int, week2: Int) async {
+  private func saveSettingsNow(displayName: String, weightLb: Double, rampStart: String, week1: Int, week2: Int) async {
     let body: [String: AnyEncodable] = [
       "displayName": AnyEncodable(displayName),
-      "calories": AnyEncodable(calories),
-      "protein": AnyEncodable(protein),
-      "carbs": AnyEncodable(carbs),
-      "fat": AnyEncodable(fat),
       "weightLb": AnyEncodable(weightLb),
       "rampStart": AnyEncodable(rampStart),
       "rampWeek1": AnyEncodable(week1),
@@ -1418,18 +1439,13 @@ final class AppModel: ObservableObject {
   }
 
   private func publishWidget(_ today: Today) {
+    let breaks = Int(today.move?.weekLine.split(separator: " ").first ?? "0") ?? 0
     let snapshot = WidgetSnapshot(
       date: today.date,
       updatedAt: Date(),
-      caloriesEaten: today.totals.calories,
-      caloriesTarget: today.targets.calories,
-      caloriesLeft: today.left.calories,
-      proteinEaten: today.totals.protein,
-      proteinTarget: today.targets.protein,
-      carbsEaten: today.totals.carbs,
-      carbsTarget: today.targets.carbs,
-      fatEaten: today.totals.fat,
-      fatTarget: today.targets.fat
+      line: today.move?.line ?? "Move today",
+      breaks: breaks,
+      evenings: today.move?.weekLine.contains("evening") == true ? 1 : 0
     )
     AppGroup.saveSnapshot(snapshot)
     WidgetCenter.shared.reloadAllTimelines()
@@ -1465,12 +1481,6 @@ final class AppModel: ObservableObject {
     let day = Boise.civil()
     if today?.date != day || today?.suggestion?.glucose?.inProgress == true {
       await refreshToday()
-    }
-    let foodLive = food?.glucoseDay != nil || food?.meals.contains(where: { $0.glucose?.inProgress == true }) == true
-    if foodFollowsToday && food?.date != day {
-      await loadFood(date: day)
-    } else if foodLive {
-      await loadFood(date: foodFollowsToday ? day : food?.date)
     }
   }
 

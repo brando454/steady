@@ -1,0 +1,214 @@
+import { addDays } from "./time";
+
+/** A move is either counted reps or a timed hold. Per-side timed holds run one side, then the other. */
+export type MoveKind = "reps" | "timed";
+
+export type CatalogMove = {
+  id: string;
+  name: string;
+  kind: MoveKind;
+  /** Left then right. Timed moves pause for a switch countdown between sides. */
+  perSide: boolean;
+  sets: number;
+  targetReps: number | null;
+  /** Seconds for one side, or for the whole hold when it is not per side. */
+  durationSec: number | null;
+  weightLb: number | null;
+  /** Rest between sets. Only swings use this. */
+  restSec: number | null;
+  note: string | null;
+};
+
+export type RoutineId = "back_core" | "hips" | "swings" | "upper_back" | "evening_hips" | "evening_upper";
+
+export type Routine = {
+  id: RoutineId;
+  title: string;
+  kind: "break" | "evening";
+  detail: string;
+  moves: CatalogMove[];
+};
+
+const bell = 35;
+
+export const ROUTINES: Routine[] = [
+  {
+    id: "back_core",
+    title: "Back and core",
+    kind: "break",
+    detail: "Suitcase carry, bird dogs, dead bugs, Turkish get-up",
+    moves: [
+      { id: "suitcase-carry", name: "Suitcase carry", kind: "reps", perSide: true, sets: 2, targetReps: 35, durationSec: null, weightLb: bell, restSec: null, note: "30–40 steps per side, twice." },
+      { id: "bird-dogs", name: "Bird dogs", kind: "reps", perSide: true, sets: 1, targetReps: 6, durationSec: null, weightLb: null, restSec: null, note: "6 per side." },
+      { id: "dead-bugs", name: "Dead bugs", kind: "reps", perSide: true, sets: 1, targetReps: 8, durationSec: null, weightLb: null, restSec: null, note: "8 per side." },
+      { id: "turkish-get-up", name: "Turkish get-up", kind: "reps", perSide: true, sets: 1, targetReps: 2, durationSec: null, weightLb: bell, restSec: null, note: "1–2 per side." },
+    ],
+  },
+  {
+    id: "hips",
+    title: "Hips",
+    kind: "break",
+    detail: "90/90 switches, couch stretch, goblet squat hold, hip airplanes",
+    moves: [
+      { id: "ninety-switches", name: "90/90 switches", kind: "reps", perSide: false, sets: 1, targetReps: 8, durationSec: null, weightLb: null, restSec: null, note: null },
+      { id: "couch-stretch-break", name: "Couch stretch", kind: "timed", perSide: true, sets: 1, targetReps: null, durationSec: 45, weightLb: null, restSec: null, note: "45 sec per side." },
+      { id: "goblet-squat-hold", name: "Goblet squat hold", kind: "timed", perSide: false, sets: 1, targetReps: null, durationSec: 40, weightLb: bell, restSec: null, note: "Knees pried open, 30–45 sec." },
+      { id: "hip-airplanes", name: "Hip airplanes", kind: "reps", perSide: true, sets: 1, targetReps: 5, durationSec: null, weightLb: null, restSec: null, note: "Hold a counter. 5 per side." },
+    ],
+  },
+  {
+    id: "swings",
+    title: "Swings",
+    kind: "break",
+    detail: "Kettlebell swings, building from 3 × 10 to 5 × 10",
+    moves: [
+      { id: "kb-swing", name: "Kettlebell swing", kind: "reps", perSide: false, sets: 3, targetReps: 10, durationSec: null, weightLb: bell, restSec: 60, note: "Hip hinge, not a squat." },
+    ],
+  },
+  {
+    id: "upper_back",
+    title: "Upper back",
+    kind: "break",
+    detail: "Halos and open books",
+    moves: [
+      { id: "halos", name: "Halos", kind: "reps", perSide: true, sets: 1, targetReps: 8, durationSec: null, weightLb: bell, restSec: null, note: "8 each direction." },
+      { id: "open-books-break", name: "Open books", kind: "reps", perSide: true, sets: 1, targetReps: 8, durationSec: null, weightLb: null, restSec: null, note: "8 per side." },
+    ],
+  },
+  {
+    id: "evening_hips",
+    title: "Hip mobility",
+    kind: "evening",
+    detail: "Couch stretch, 90/90 rotations, hamstring floss, ankle rocks, deep squat hold, glute bridges",
+    moves: [
+      { id: "evening-couch", name: "Couch stretch", kind: "timed", perSide: true, sets: 1, targetReps: null, durationSec: 120, weightLb: null, restSec: null, note: "2 min per side." },
+      { id: "evening-90-rotations", name: "90/90 hip rotations", kind: "reps", perSide: false, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
+      { id: "hamstring-floss", name: "Hamstring floss", kind: "reps", perSide: true, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
+      { id: "ankle-rocks", name: "Ankle rocks", kind: "reps", perSide: true, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
+      { id: "deep-squat-hold", name: "Deep squat hold", kind: "timed", perSide: false, sets: 1, targetReps: null, durationSec: 120, weightLb: null, restSec: null, note: "2 min." },
+      { id: "glute-bridges", name: "Glute bridges", kind: "reps", perSide: false, sets: 2, targetReps: 12, durationSec: null, weightLb: null, restSec: null, note: "2 × 12." },
+    ],
+  },
+  {
+    id: "evening_upper",
+    title: "Upper-body mobility",
+    kind: "evening",
+    detail: "Thoracic extensions, open books, wall slides, band dislocates, doorway stretch",
+    moves: [
+      { id: "thoracic-extensions", name: "Foam roller thoracic extensions", kind: "reps", perSide: false, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
+      { id: "open-books-evening", name: "Open books", kind: "reps", perSide: true, sets: 1, targetReps: 10, durationSec: null, weightLb: null, restSec: null, note: "10 per side." },
+      { id: "wall-slides", name: "Wall slides", kind: "reps", perSide: false, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
+      { id: "band-dislocates", name: "Band dislocates", kind: "reps", perSide: false, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
+      { id: "doorway-stretch", name: "Doorway lat/pec stretch", kind: "timed", perSide: true, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a duration. Hold as long as you like, then switch sides." },
+    ],
+  },
+];
+
+export const BREAK_ORDER: RoutineId[] = ["back_core", "hips", "swings", "upper_back"];
+
+export const SWITCH_SIDES_SEC = 3;
+
+export function routineById(id: string): Routine | null {
+  return ROUTINES.find((routine) => routine.id === id) ?? null;
+}
+
+/** 0 Sunday … 6 Saturday, for a YYYY-MM-DD civil date. */
+export function weekdayIndex(iso: string): number {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+/** Hips Mon/Wed/Fri. Upper body Tue and Thu. Nothing scheduled Sat/Sun. */
+export function scheduledEvening(iso: string): RoutineId | null {
+  switch (weekdayIndex(iso)) {
+    case 1:
+    case 3:
+    case 5:
+      return "evening_hips";
+    case 2:
+    case 4:
+      return "evening_upper";
+    default:
+      return null;
+  }
+}
+
+export function isWorkday(iso: string): boolean {
+  const day = weekdayIndex(iso);
+  return day >= 1 && day <= 5;
+}
+
+export type MenuState = "done" | "next" | "todo";
+
+export type MenuItem = {
+  routineId: RoutineId;
+  title: string;
+  detail: string;
+  state: MenuState;
+  sessionId: string | null;
+};
+
+/** Next not-done item in menu order. One suggestion per block. */
+export function markSuggested(items: Omit<MenuItem, "state">[], done: Set<string>): MenuItem[] {
+  let marked = false;
+  return items.map((item) => {
+    if (done.has(item.routineId)) return { ...item, state: "done" as const };
+    if (!marked) {
+      marked = true;
+      return { ...item, state: "next" as const };
+    }
+    return { ...item, state: "todo" as const };
+  });
+}
+
+/**
+ * Evening block: today's scheduled routine if there is one.
+ * On a day with nothing scheduled, surface only the latest missed evening this week, not a backlog.
+ */
+export function eveningItems(input: {
+  date: string;
+  doneToday: Set<string>;
+  missed: RoutineId | null;
+}): MenuItem[] {
+  const scheduled = scheduledEvening(input.date);
+  if (scheduled) {
+    const routine = routineById(scheduled);
+    if (!routine) return [];
+    return markSuggested([{ routineId: scheduled, title: routine.title, detail: routine.detail, sessionId: null }], input.doneToday);
+  }
+  if (!input.missed || input.doneToday.has(input.missed)) return [];
+  const routine = routineById(input.missed);
+  if (!routine) return [];
+  return markSuggested([{ routineId: input.missed, title: routine.title, detail: "From earlier this week", sessionId: null }], input.doneToday);
+}
+
+export function breakItems(doneToday: Set<string>): MenuItem[] {
+  return markSuggested(
+    BREAK_ORDER.map((id) => {
+      const routine = routineById(id)!;
+      return { routineId: id, title: routine.title, detail: routine.detail, sessionId: null };
+    }),
+    doneToday,
+  );
+}
+
+/** Swings grow by one set after a session that finished every set at the target reps, up to 5. */
+export function nextSwingSets(lastSets: number | null, lastReps: number | null, targetReps = 10): number {
+  if (lastSets == null || lastReps == null) return 3;
+  if (lastReps >= targetReps && lastSets >= 3 && lastSets < 5) return lastSets + 1;
+  return Math.min(5, Math.max(3, lastSets));
+}
+
+export type SidePhase = "first" | "switch" | "second" | "done";
+
+/** Timed per-side holds: finish side 1, switch countdown, then side 2. A tap skips the switch. */
+export function nextSidePhase(phase: SidePhase, event: "complete" | "skipSwitch"): SidePhase {
+  if (phase === "first" && event === "complete") return "switch";
+  if (phase === "switch" && (event === "complete" || event === "skipSwitch")) return "second";
+  if (phase === "second" && event === "complete") return "done";
+  return phase;
+}
+
+export function weekDates(weekStart: string): string[] {
+  return Array.from({ length: 7 }, (_, index) => addDays(weekStart, index));
+}

@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { aiConfigured } from "./ai";
 import { pool, rows, tx, type Queryable } from "./db";
 import { dayGlucose, glucoseForMeals } from "./mealGlucose";
+import { mobilityDay } from "./mobility";
 import { removeMealNote, retryNightscoutNotes, syncMealNote } from "./mealNotes";
 import { glucoseForSession, glucoseForSessions } from "./workoutGlucose";
 import { formatPerformance, prescriptionLine } from "../shared/format";
@@ -164,11 +165,12 @@ export async function getSettings(): Promise<SettingsDTO> {
 }
 
 export async function saveSettings(body: Record<string, unknown>): Promise<SettingsDTO> {
+  const current = await getSettings();
   const displayName = cleanText(body.displayName, "Name", 40);
-  const calories = Math.round(readNumber(body.calories, "Calories", 8000));
-  const protein = Math.round(readNumber(body.protein, "Protein", 500));
-  const carbs = Math.round(readNumber(body.carbs, "Carbs", 1000));
-  const fat = Math.round(readNumber(body.fat, "Fat", 400));
+  const calories = body.calories == null || body.calories === "" ? current.calories : Math.round(readNumber(body.calories, "Calories", 8000));
+  const protein = body.protein == null || body.protein === "" ? current.protein : Math.round(readNumber(body.protein, "Protein", 500));
+  const carbs = body.carbs == null || body.carbs === "" ? current.carbs : Math.round(readNumber(body.carbs, "Carbs", 1000));
+  const fat = body.fat == null || body.fat === "" ? current.fat : Math.round(readNumber(body.fat, "Fat", 400));
   const weightLb = readNumber(body.weightLb, "Weight", 500);
   if (calories < 1000 || protein < 20 || weightLb < 80) throw new HttpError(400, "Those targets look off");
   const rampStart = weekStartCivil(readDate(body.rampStart));
@@ -508,22 +510,42 @@ export async function nextWorkoutTargets(asOf: string): Promise<NextWorkoutTarge
 
 export async function getWidgetToday(now = new Date()): Promise<WidgetTodayDTO> {
   const date = civilDate(now);
-  const settings = await getSettings();
-  const meals = await mealsOn(date, false);
-  const totals = dailyTotals(meals);
-  const targets = targetsOf(settings);
-  return widgetToday(date, now.toISOString(), totals, targets);
+  const move = await mobilityDay(date);
+  const week = await weekCountsLine(move);
+  return { date, updatedAt: now.toISOString(), line: move.moveLine, breaks: week.breaks, evenings: week.evenings };
+}
+
+function weekCountsLine(move: { weekLine: string }): { breaks: number; evenings: number } {
+  const breaks = Number(move.weekLine.match(/(\d+) break/)?.[1] ?? 0);
+  const evenings = Number(move.weekLine.match(/(\d+) evening/)?.[1] ?? 0);
+  return { breaks, evenings };
+}
+
+async function glucoseForDate(date: string, now: Date) {
+  const start = wallTimeToUtc(date, "00:00");
+  const dayEnd = wallTimeToUtc(addDays(date, 1), "00:00");
+  const cap = new Date(Math.min(now.getTime(), dayEnd.getTime() - 1));
+  const workouts = await rows<{ id: string; name: string; started_at: Date }>(
+    pool,
+    `SELECT id, name, started_at FROM sessions
+     WHERE deleted_at IS NULL AND (started_at AT TIME ZONE 'America/Boise')::date = $1::date
+     ORDER BY started_at`,
+    [date],
+  );
+  return dayGlucose({
+    start,
+    now: cap,
+    meals: [],
+    workouts: workouts.map((workout) => ({ id: workout.id, name: workout.name, startedAt: workout.started_at })),
+  });
 }
 
 export async function getToday(): Promise<TodayDTO> {
   const now = new Date();
   const today = civilDate(now);
-  const settings = await getSettings();
   const week = await getWeek();
-  await retryNightscoutNotes();
-  const meals = await mealsOn(today);
-  const totals = dailyTotals(meals);
-  const targets = targetsOf(settings);
+  const move = await mobilityDay(today);
+  const glucoseDay = await glucoseForDate(today, now);
   const finishedToday = await rows<{ id: string; day_id: string }>(
     pool,
     `SELECT id, day_id
@@ -578,14 +600,13 @@ export async function getToday(): Promise<TodayDTO> {
       });
     }
   }
+  const settings = await getSettings();
   return {
     date: today,
     dateLabel: longCivil(today),
     greeting: greetingFor(hourInZone(now), settings.displayName),
-    targets,
-    totals,
-    left: macrosLeft(totals, targets),
-    meals,
+    glucoseDay,
+    move: { line: move.moveLine, weekLine: move.weekLine },
     suggestion: selected && focus
       ? {
           dayId: selected.id,

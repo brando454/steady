@@ -5,6 +5,7 @@ import { steadyOrigin } from "./oauth";
 import { tokenHash, type ExerciseWrite, type SetWrite, type SteadyStore, type WorkoutWrite } from "./store";
 import type { SteadyDeps } from "./oauth";
 import { civilDate, weekStartCivil } from "../../shared/time";
+import { deleteMobility, editMobility, listMobility, logMobility, mobilityDay } from "../mobility";
 
 const PROTOCOL = "2025-03-26";
 const SUPPORTED = new Set(["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]);
@@ -45,6 +46,11 @@ const TOOLS = [
   { name: "list_weights", description: "Weigh-ins in a date range, plus the 7-day average, change, and hint Steady already uses.", inputSchema: { type: "object", properties: { start: { type: "string" }, end: { type: "string" } }, required: ["start", "end"] } },
   { name: "edit_weight", description: "Change a weigh-in by id.", inputSchema: { type: "object", properties: { id: { type: "string" }, date: { type: "string" }, weightLb: { type: "number" }, note: { type: ["string", "null"] } }, required: ["id"] } },
   { name: "delete_weight", description: "Delete a weigh-in.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "get_mobility_plan", description: "Today's Move menu: midday breaks and the evening routine, with the suggested item marked.", inputSchema: { type: "object", properties: { date: { type: "string" } } } },
+  { name: "list_mobility", description: "Logged mobility sessions in a date range.", inputSchema: { type: "object", properties: { date: { type: "string" }, start: { type: "string" }, end: { type: "string" } } } },
+  { name: "log_mobility", description: "Log a mobility break or evening routine. routine is back_core, hips, swings, upper_back, evening_hips, or evening_upper. Omit moves for a quick log of the catalog targets.", inputSchema: { type: "object", properties: { date: { type: "string" }, routine: { type: "string" }, note: { type: "string" }, quick: { type: "boolean" }, moves: { type: "array" } }, required: ["routine"] } },
+  { name: "edit_mobility", description: "Change a mobility session date, note, or moves.", inputSchema: { type: "object", properties: { id: { type: "string" }, date: { type: "string" }, note: { type: ["string", "null"] }, moves: { type: "array" } }, required: ["id"] } },
+  { name: "delete_mobility", description: "Delete a mobility session.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
 ];
 
 function sendRpc(req: Request, res: Response, body: unknown, status = 200) {
@@ -228,6 +234,48 @@ async function callTool(store: SteadyStore, client: string, name: string, args: 
     const id = typeof args.id === "string" ? args.id : "";
     if (!id || !(await store.deleteWeight(id))) throw new HttpError(404, "Weigh-in not found");
     await store.insertAudit({ action: "delete_weight", targetKind: "weight", targetId: id, clientName: client }, now);
+    return { ok: true, id };
+  }
+  if (name === "get_mobility_plan") {
+    const date = args.date == null || args.date === "" ? civilDate(now) : readDate(args.date);
+    return mobilityDay(date);
+  }
+  if (name === "list_mobility") {
+    const range = rangeOf(args);
+    return { sessions: await listMobility(range.start, range.end) };
+  }
+  if (name === "log_mobility") {
+    const routine = typeof args.routine === "string" ? args.routine : "";
+    if (!routine) throw new HttpError(400, "Unknown routine");
+    try {
+      const session = await logMobility(
+        { ...args, routine, date: args.date == null || args.date === "" ? civilDate(now) : readDate(args.date) },
+        { kind: "ai", client },
+      );
+      await store.insertAudit({ action: "log_mobility", targetKind: "mobility", targetId: session.id, clientName: client }, now);
+      return { session };
+    } catch (error) {
+      if (error instanceof Error && error.message === "unknown routine") throw new HttpError(400, "Unknown routine");
+      throw error;
+    }
+  }
+  if (name === "edit_mobility") {
+    const id = typeof args.id === "string" ? args.id : "";
+    if (!id) throw new HttpError(404, "Session not found");
+    try {
+      const session = await editMobility(id, args);
+      await store.insertAudit({ action: "edit_mobility", targetKind: "mobility", targetId: id, clientName: client }, now);
+      return { session };
+    } catch (error) {
+      if (error instanceof Error && error.message === "not found") throw new HttpError(404, "Session not found");
+      throw error;
+    }
+  }
+  if (name === "delete_mobility") {
+    const id = typeof args.id === "string" ? args.id : "";
+    if (!id) throw new HttpError(404, "Session not found");
+    await deleteMobility(id);
+    await store.insertAudit({ action: "delete_mobility", targetKind: "mobility", targetId: id, clientName: client }, now);
     return { ok: true, id };
   }
   throw new HttpError(400, "Unknown tool");

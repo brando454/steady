@@ -42,6 +42,8 @@ The signed-in app calls:
 
 `log_weight` takes `date`, `weightLb`, optional `unit` (`lb` only), and optional `note`. The same date replaces the weigh-in. `list_weights` takes `start` and `end` and returns `entries` plus `average`, `count`, `change`, and `hint` from the same 7-day average Steady shows. `edit_weight` and `delete_weight` take `id`.
 
+`get_mobility_plan` takes an optional `date` and returns the midday and evening menu. `list_mobility` takes a date or a start and end. `log_mobility` takes `routine` (`back_core`, `hips`, `swings`, `upper_back`, `evening_hips`, `evening_upper`) and optional `date`, `note`, `quick`, and `moves`. `edit_mobility` and `delete_mobility` take `id`. Audit rows use `target_kind` `mobility` and do not store move names.
+
 Each token is limited to 60 MCP requests a minute. Rejected sign-ins are limited to 30 a minute per IP. Writes are audited with the action, target id, and client name. Workout names, set notes, and weight notes are not in the audit row.
 
 `STEADY_PUBLIC_URL` is optional and not a secret. Set it to the public origin when discovery should advertise that host. If it is unset, `ABBL_PUBLIC_URL` is used, then the request host.

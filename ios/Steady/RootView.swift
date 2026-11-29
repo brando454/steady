@@ -27,7 +27,7 @@ struct RootView: View {
         switch model.tab {
         case .today: TodayView()
         case .workout: WorkoutView()
-        case .food: FoodView()
+        case .move: MoveView()
         case .weight: WeightView()
         }
       }

@@ -19,15 +19,8 @@ struct TodayView: View {
         .foregroundStyle(Theme.text)
       BannerText(text: model.banner)
       if let today = model.today {
-        Card {
-          HStack(alignment: .center, spacing: 16) {
-            CalorieRing(eaten: today.totals.calories, target: today.targets.calories, left: today.left.calories)
-            MacroBars(
-              protein: (today.totals.protein, today.targets.protein),
-              carbs: (today.totals.carbs, today.targets.carbs),
-              fat: (today.totals.fat, today.targets.fat)
-            )
-          }
+        if let glucose = today.glucoseDay {
+          DayGlucoseChart(day: glucose)
         }
         if let suggestion = today.suggestion {
           if suggestion.completedToday {
@@ -52,24 +45,18 @@ struct TodayView: View {
             QuietButton(title: "This week") { model.tab = .workout }
           }
         }
-        Card {
-          Text("Meals").font(.system(size: 15, weight: .semibold))
-          if today.meals.isEmpty {
-            Text("No meals yet.").font(.system(size: 13)).foregroundStyle(Theme.muted)
-          }
-          ForEach(today.meals) { meal in
-            HStack {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(meal.name).font(.system(size: 15, weight: .regular))
-                Text(meal.timeLabel).font(.system(size: 12)).foregroundStyle(Theme.muted)
-              }
-              Spacer()
-              Text("\(Format.grouped(meal.calories)) kcal")
-                .font(.system(size: 13, weight: .light))
-                .foregroundStyle(Theme.muted)
+        Button {
+          model.tab = .move
+        } label: {
+          Card {
+            Text("Move today").font(.system(size: 15, weight: .semibold))
+            Text(today.move?.line ?? "Open Move").font(.system(size: 15))
+            if let week = today.move?.weekLine {
+              Text(week).font(.system(size: 13)).foregroundStyle(Theme.muted)
             }
           }
         }
+        .buttonStyle(.plain)
       } else {
         Text("Loading today…").font(.system(size: 15)).foregroundStyle(Theme.muted)
       }

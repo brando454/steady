@@ -136,7 +136,7 @@ export type CredentialInfo = { id: string; name: string; createdAt: string; last
 export type SteadyAudit = {
   id: string;
   action: string;
-  targetKind: "workout" | "weight";
+  targetKind: "workout" | "weight" | "mobility";
   targetId: string | null;
   clientName: string | null;
   createdAt: string;

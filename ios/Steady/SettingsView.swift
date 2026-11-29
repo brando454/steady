@@ -4,10 +4,6 @@ struct SettingsView: View {
   @EnvironmentObject private var model: AppModel
   @Environment(\.dismiss) private var dismiss
   @State private var name = ""
-  @State private var calories = ""
-  @State private var protein = ""
-  @State private var carbs = ""
-  @State private var fat = ""
   @State private var weight = ""
   @State private var rampStart = ""
   @State private var week1 = ""
@@ -47,10 +43,6 @@ struct SettingsView: View {
         }
         Section("Targets") {
           field("Name", text: $name)
-          field("Calories", text: $calories, number: true)
-          field("Protein (g)", text: $protein, number: true)
-          field("Carbs (g)", text: $carbs, number: true)
-          field("Fat (g)", text: $fat, number: true)
           field("Weight goal (lb)", text: $weight, number: true)
         }
         Section {
@@ -73,7 +65,7 @@ struct SettingsView: View {
             .disabled(model.busy)
           if model.settings?.samples == true {
             Button("Clear sample history", role: .destructive) { confirmClear = true }
-            Text("Sample workouts, meals, and weigh-ins are here so the app isn't empty. They are not added on a production deploy.")
+            Text("Sample workouts and weigh-ins are here so the app isn't empty. They are not added on a production deploy.")
               .font(.system(size: 13))
               .foregroundStyle(Theme.muted)
           }
@@ -113,10 +105,6 @@ struct SettingsView: View {
   private func fill() {
     guard let settings = model.settings else { return }
     name = settings.displayName
-    calories = Format.qty(settings.calories)
-    protein = Format.qty(settings.protein)
-    carbs = Format.qty(settings.carbs)
-    fat = Format.qty(settings.fat)
     weight = Format.qty(settings.weightLb)
     rampStart = settings.ramp.startDate
     week1 = String(settings.ramp.weeks.first { $0.offset == 0 }?.percent ?? 70)
@@ -125,10 +113,6 @@ struct SettingsView: View {
 
   private func save() {
     guard
-      let calories = Double(calories),
-      let protein = Double(protein),
-      let carbs = Double(carbs),
-      let fat = Double(fat),
       let weight = Double(weight),
       let week1 = Int(week1),
       let week2 = Int(week2),
@@ -141,10 +125,6 @@ struct SettingsView: View {
     error = nil
     model.saveSettings(
       displayName: name.trimmingCharacters(in: .whitespaces),
-      calories: calories,
-      protein: protein,
-      carbs: carbs,
-      fat: fat,
       weightLb: weight,
       rampStart: rampStart,
       week1: week1,

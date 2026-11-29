@@ -422,7 +422,7 @@ export class PgSteadyStore implements SteadyStore {
   }
 
   async listAudits() {
-    const found = await rows<{ id: string; action: string; target_kind: "workout" | "weight"; target_id: string | null; client_name: string | null; created_at: Date | string }>(
+    const found = await rows<{ id: string; action: string; target_kind: "workout" | "weight" | "mobility"; target_id: string | null; client_name: string | null; created_at: Date | string }>(
       this.db,
       "SELECT id, action, target_kind, target_id, client_name, created_at FROM steady_mcp_audit ORDER BY created_at",
     );
