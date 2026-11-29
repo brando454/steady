@@ -128,17 +128,39 @@ export async function day(repo: MobilityRepo, dateInput?: unknown): Promise<DayV
     : [];
   const otherEvening = eveningRoutine?.id === "evening_hips" ? "evening_upper" : eveningRoutine?.id === "evening_upper" ? "evening_hips" : null;
   const other = otherEvening ? routineOf(plan, otherEvening) : undefined;
+  const sessions = await repo.listSessions(date, date);
+  const withLog = (items: MenuItem[]): MenuItem[] =>
+    items.map((item) => {
+      const session = sessions.find((row) => row.routine === item.routineId && row.completed);
+      return {
+        ...item,
+        completion: session ? ("done" as const) : ("not_done" as const),
+        completedAt: session?.completedAt ?? null,
+        loggedMoves: session
+          ? session.moves.map((move) => ({
+              name: move.name,
+              sets: move.sets,
+              reps: move.reps,
+              durationSec: move.durationSec,
+              weightLb: move.weightLb,
+              perSide: move.perSide,
+            }))
+          : [],
+      };
+    });
+  const loggedBreaks = withLog(breaks);
+  const loggedEvening = withLog(evening);
   const week = await repo.weekCounts(weekStartCivil(date), addDays(weekStartCivil(date), 6));
-  const nextBreak = breaks.find((item) => item.state === "next");
-  const nextEvening = evening.find((item) => item.state === "next");
+  const nextBreak = loggedBreaks.find((item) => item.state === "next");
+  const nextEvening = loggedEvening.find((item) => item.state === "next");
   const todayBits = [
-    nextBreak ? nextBreak.title : breaks.some((item) => item.state === "done") ? "Breaks done" : middayOptional ? "Optional break" : "No break yet",
-    nextEvening ? nextEvening.title : evening.some((item) => item.state === "done") ? "Evening done" : null,
+    nextBreak ? nextBreak.title : loggedBreaks.some((item) => item.state === "done") ? "Breaks done" : middayOptional ? "Optional break" : "No break yet",
+    nextEvening ? nextEvening.title : loggedEvening.some((item) => item.state === "done") ? "Evening done" : null,
   ].filter(Boolean);
   return {
     date,
-    breaks,
-    evening,
+    breaks: loggedBreaks,
+    evening: loggedEvening,
     eveningAlternate: other ? { routineId: other.id, title: routineTitle(other.id, other.title) } : null,
     middayOptional,
     weekLine: `This week: ${week.breaks === 1 ? "1 break" : `${week.breaks} breaks`} · ${week.evenings === 1 ? "1 evening session" : `${week.evenings} evening sessions`}`,

@@ -3,6 +3,7 @@ import { HttpError } from "../util";
 import { averageChange, sevenDayAverage, weightHint } from "../../shared/logic";
 import { latestLoggedWeight, nextPlannedDay, prefillTarget } from "../../shared/targets";
 import { wallTimeToUtc, weekStartCivil } from "../../shared/time";
+import { DEFAULT_FITNESS_GOALS } from "../../shared/goals";
 
 export type SteadySource = { kind: "app" | "ai"; client: string | null };
 
@@ -136,10 +137,33 @@ export type CredentialInfo = { id: string; name: string; createdAt: string; last
 export type SteadyAudit = {
   id: string;
   action: string;
-  targetKind: "workout" | "weight" | "mobility";
+  targetKind: "workout" | "weight" | "mobility" | "goal" | "note";
   targetId: string | null;
   clientName: string | null;
   createdAt: string;
+};
+
+export type FitnessGoal = {
+  id: string;
+  text: string;
+  category: string | null;
+  target: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type GoalsSnapshot = {
+  weightGoalLb: number;
+  goals: FitnessGoal[];
+  /** Read from abbl when that account has exactly one target row. Not stored in Steady. */
+  nutritionTargets: { source: "abbl"; readOnly: true; kcal: number; proteinG: number; carbsG: number; fatG: number; fiberG: number | null } | null;
+};
+
+export type GoalsUpdate = {
+  weightGoalLb?: number;
+  add?: { text: string; category: string | null; target: string | null }[];
+  edit?: { id: string; text?: string; category?: string | null; target?: string | null }[];
+  remove?: string[];
 };
 
 export type SteadyStore = {
@@ -173,6 +197,10 @@ export type SteadyStore = {
   revokeCredential(id: string): Promise<boolean>;
   insertAudit(event: Omit<SteadyAudit, "id" | "createdAt">, createdAt: Date): Promise<void>;
   listAudits(): Promise<SteadyAudit[]>;
+  getGoals(): Promise<GoalsSnapshot>;
+  updateGoals(input: GoalsUpdate, now: Date): Promise<GoalsSnapshot>;
+  dayNotes(start: string, end: string): Promise<{ date: string; note: string; updatedAt: string }[]>;
+  setDayNote(date: string, note: string | null, now: Date): Promise<{ date: string; note: string | null }>;
 };
 
 export function sourceOf(kind: string | null, client: string | null): SteadySource {
@@ -210,6 +238,16 @@ export class MemorySteadyStore implements SteadyStore {
   apiTokens: ApiToken[] = [];
   refreshTokens: Array<RefreshToken & { revoked: boolean }> = [];
   audits: SteadyAudit[] = [];
+  weightGoalLb = 215;
+  goals: FitnessGoal[] = DEFAULT_FITNESS_GOALS.map((goal) => ({
+    id: randomUUID(),
+    text: goal.text,
+    category: goal.category,
+    target: goal.target,
+    createdAt: new Date(0).toISOString(),
+    updatedAt: new Date(0).toISOString(),
+  }));
+  notesByDate = new Map<string, { note: string; updatedAt: string }>();
 
   async listExercises() {
     return this.exercises;
@@ -464,6 +502,52 @@ export class MemorySteadyStore implements SteadyStore {
   }
   async listAudits() {
     return this.audits;
+  }
+  async getGoals(): Promise<GoalsSnapshot> {
+    return {
+      weightGoalLb: this.weightGoalLb,
+      goals: this.goals.map((goal) => ({ ...goal })),
+      nutritionTargets: null,
+    };
+  }
+  async updateGoals(input: GoalsUpdate, now: Date): Promise<GoalsSnapshot> {
+    if (input.weightGoalLb != null) this.weightGoalLb = input.weightGoalLb;
+    for (const id of input.remove ?? []) {
+      if (!this.goals.some((goal) => goal.id === id)) throw new HttpError(404, "Goal not found");
+      this.goals = this.goals.filter((goal) => goal.id !== id);
+    }
+    for (const patch of input.edit ?? []) {
+      const goal = this.goals.find((item) => item.id === patch.id);
+      if (!goal) throw new HttpError(404, "Goal not found");
+      if (patch.text != null) goal.text = patch.text;
+      if (patch.category !== undefined) goal.category = patch.category;
+      if (patch.target !== undefined) goal.target = patch.target;
+      goal.updatedAt = now.toISOString();
+    }
+    for (const added of input.add ?? []) {
+      this.goals.push({
+        id: randomUUID(),
+        text: added.text,
+        category: added.category,
+        target: added.target,
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+      });
+    }
+    return this.getGoals();
+  }
+  async dayNotes(start: string, end: string) {
+    return [...this.notesByDate.entries()]
+      .filter(([date]) => date >= start && date <= end)
+      .map(([date, value]) => ({ date, note: value.note, updatedAt: value.updatedAt }));
+  }
+  async setDayNote(date: string, note: string | null, now: Date) {
+    if (note == null || note === "") {
+      this.notesByDate.delete(date);
+      return { date, note: null };
+    }
+    this.notesByDate.set(date, { note, updatedAt: now.toISOString() });
+    return { date, note };
   }
 
   private requireDay(dayId: string | null) {

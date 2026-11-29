@@ -167,6 +167,7 @@ export type TodayDTO = {
   };
   weekDone: number;
   weekTotal: number;
+  dayNote?: string | null;
 };
 
 export type SettingsDTO = {

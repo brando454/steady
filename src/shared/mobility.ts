@@ -165,6 +165,10 @@ export type MenuItem = {
   summary: string;
   state: MenuState;
   sessionId: string | null;
+  /** done when a session was logged, not_done when the menu item was not logged. */
+  completion?: "done" | "not_done";
+  completedAt?: string | null;
+  loggedMoves?: { name: string; sets: number | null; reps: number | null; durationSec: number | null; weightLb: number | null; perSide: boolean }[];
 };
 
 export function routineTitle(id: string, title: string): string {

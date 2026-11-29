@@ -41,6 +41,9 @@ final class APIClient {
   }
 
   func today() async throws -> Today { try await send("GET", "/api/today") }
+  func saveDayNote(_ note: String) async throws -> DayNoteResponse {
+    try await send("PUT", "/api/today/note", body: ["note": AnyEncodable(note)])
+  }
   func program() async throws -> Program { try await send("GET", "/api/program") }
   func week() async throws -> WeekPlan { try await send("GET", "/api/week") }
   func settings() async throws -> Settings { try await send("GET", "/api/settings") }

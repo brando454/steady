@@ -13,6 +13,8 @@ export function TodayScreen() {
   const [today, setToday] = useState<TodayDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editingNote, setEditingNote] = useState(false);
+  const [noteDraft, setNoteDraft] = useState("");
 
   useEffect(() => {
     let stop = false;
@@ -149,6 +151,26 @@ export function TodayScreen() {
         <p>{today.move.line}</p>
         <p className="quiet">{today.move.weekLine}</p>
       </button>
+      <button type="button" className="linkish" onClick={() => { setNoteDraft(today.dayNote ?? ""); setEditingNote((open) => !open); }}>
+        {today.dayNote || "Add a note"}
+      </button>
+      {editingNote && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void api("/api/today/note", { method: "PUT", body: JSON.stringify({ note: noteDraft }) }).then(() => {
+              setToday((current) => (current ? { ...current, dayNote: noteDraft.trim() || null } : current));
+              setEditingNote(false);
+            });
+          }}
+        >
+          <label className="field">
+            <span>Today</span>
+            <input value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} />
+          </label>
+          <button type="submit" className="secondary">Save note</button>
+        </form>
+      )}
     </>
   );
 }

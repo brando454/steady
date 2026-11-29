@@ -341,6 +341,7 @@ struct Today: Codable {
   var suggestion: TodaySuggestion?
   var weekDone: Int
   var weekTotal: Int
+  var dayNote: String?
 
   struct Targets: Codable, Hashable {
     var calories: Double
@@ -566,6 +567,11 @@ struct AnyEncodable: Encodable {
 struct LoginResponse: Codable {
   var ok: Bool
   var token: String
+}
+
+struct DayNoteResponse: Codable {
+  var date: String
+  var note: String?
 }
 
 struct LoggedMoveSession: Codable { var id: String }

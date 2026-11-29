@@ -196,11 +196,11 @@ OAuth is authorization code with PKCE S256. There is no client secret.
 
 Access tokens last one hour. Refresh tokens last 30 days and rotate. The authorize form signs in with the same invite code as `POST /auth/redeem`, including the admin setup code.
 
-Tools: `log_meal`, `edit_meal`, `delete_meal`, `list_meals`, `get_totals`.
+Tools: `log_meal`, `edit_meal`, `delete_meal`, `list_meals`, `get_totals`, `get_targets`.
 
 `log_meal` and `edit_meal` take `date`, optional `time` (`HH:mm`), optional `meal`, optional `name`, optional `note`, and either `items` or `totals` (`kcal`, `protein_g`, `carbs_g`, `fat_g`, `fiber_g`). `edit_meal` also takes `id`. Dates use the same rule as `POST /meals`. MCP writes set `source` to `{ "kind": "ai", "client": "<token or OAuth client name>" }`.
 
-`list_meals` takes `date` and returns `{ "date", "meals", "totals" }`. `get_totals` takes `date` or `start` and `end` and returns `{ "start", "end", "days": [{ "date", "totals" }], "totals" }`. Totals include `fiber_g` and `fiber_unknown`.
+`list_meals` takes `date` and returns `{ "date", "meals", "totals" }`. `get_totals` takes `date` or `start` and `end` and returns `{ "start", "end", "days": [{ "date", "totals" }], "totals" }`. Totals include `fiber_g` and `fiber_unknown`. `get_targets` takes no arguments and returns `{ "targets" }` for the signed-in user: `kcal`, `protein_g`, `carbs_g`, `fat_g`, and `fiber_g`, or `null` when no targets are saved. It does not change targets.
 
 Each signed-in user is limited to 60 MCP requests a minute. Rejected sign-ins are limited to 30 a minute per IP. A write (`log_meal`, `edit_meal`, `delete_meal`) adds an audit row with the user, action, meal id, and client name. The meal name and note are not in that row.
 

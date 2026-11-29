@@ -31,6 +31,7 @@ import {
   getSession,
   getSettings,
   getToday,
+  saveDayNote,
   getWidgetToday,
   getWeek,
   getWeights,
@@ -193,6 +194,7 @@ export function createApp(passcode: string) {
   attachSteadyTokens(app, steady);
 
   app.get("/api/today", asyncRoute(async (_req, res) => res.json(await getToday())));
+  app.put("/api/today/note", asyncRoute(async (req, res) => res.json(await saveDayNote(req.body?.date, req.body?.note))));
   app.get("/api/program", asyncRoute(async (_req, res) => res.json(await getProgram())));
   app.get("/api/week", asyncRoute(async (_req, res) => res.json(await getWeek())));
   app.get("/api/settings", asyncRoute(async (_req, res) => res.json(await getSettings())));

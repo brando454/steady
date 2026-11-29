@@ -72,6 +72,7 @@ export class MemoryMobility implements MobilityRepo {
       date: input.date,
       note: input.note,
       completed: true,
+      completedAt: new Date().toISOString(),
       moves: input.moves.map((move) => ({ ...move })),
       createdAt: Date.now(),
       deletedAt: null,
@@ -156,6 +157,7 @@ function publicSession(session: Stored): MobilitySession {
     date: session.date,
     note: session.note,
     completed: session.completed,
+    completedAt: session.completedAt,
     moves: session.moves.map((move) => ({ ...move })),
   };
 }

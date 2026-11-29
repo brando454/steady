@@ -18,6 +18,7 @@ export type MobilitySession = {
   date: string;
   note: string | null;
   completed: boolean;
+  completedAt: string | null;
   moves: MoveLog[];
 };
 

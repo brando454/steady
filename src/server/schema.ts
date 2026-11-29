@@ -1,6 +1,8 @@
+import { randomUUID } from "crypto";
 import { migrateAbbl } from "./abbl/schema";
 import { pool, tx } from "./db";
 import { seedMobilityPlan } from "./mobility/pg";
+import { DEFAULT_FITNESS_GOALS } from "../shared/goals";
 import { migrateSupersets } from "./supersetMigrate";
 
 export const SCHEMA_SQL = `
@@ -283,6 +285,21 @@ CREATE TABLE IF NOT EXISTS mobility_moves (
   weight_lb numeric,
   per_side boolean NOT NULL DEFAULT false
 );
+
+CREATE TABLE IF NOT EXISTS steady_goals (
+  id uuid PRIMARY KEY,
+  text text NOT NULL,
+  category text,
+  target text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS steady_day_notes (
+  session_date date PRIMARY KEY,
+  note text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 export async function migrate(): Promise<void> {
@@ -291,5 +308,17 @@ export async function migrate(): Promise<void> {
     await migrateSupersets(client);
     await migrateAbbl(client);
     await seedMobilityPlan(client);
+    await seedSteadyGoals(client);
   });
+}
+
+async function seedSteadyGoals(client: { query: (text: string, params?: unknown[]) => Promise<{ rows: { n?: number }[] }> }): Promise<void> {
+  const count = await client.query("SELECT COUNT(*)::int AS n FROM steady_goals");
+  if (Number(count.rows[0]?.n ?? 0) > 0) return;
+  for (const goal of DEFAULT_FITNESS_GOALS) {
+    await client.query(
+      "INSERT INTO steady_goals (id, text, category, target) VALUES ($1,$2,$3,$4)",
+      [randomUUID(), goal.text, goal.category, goal.target],
+    );
+  }
 }
