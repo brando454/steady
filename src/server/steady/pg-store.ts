@@ -422,7 +422,7 @@ export class PgSteadyStore implements SteadyStore {
   }
 
   async listAudits() {
-    const found = await rows<{ id: string; action: string; target_kind: "workout" | "weight" | "mobility"; target_id: string | null; client_name: string | null; created_at: Date | string }>(
+    const found = await rows<{ id: string; action: string; target_kind: "workout" | "weight" | "mobility" | "goal" | "note"; target_id: string | null; client_name: string | null; created_at: Date | string }>(
       this.db,
       "SELECT id, action, target_kind, target_id, client_name, created_at FROM steady_mcp_audit ORDER BY created_at",
     );
@@ -434,6 +434,98 @@ export class PgSteadyStore implements SteadyStore {
       clientName: row.client_name,
       createdAt: iso(row.created_at),
     }));
+  }
+
+  async getGoals() {
+    const found = await rows<{ id: string; text: string; category: string | null; target: string | null; created_at: Date | string; updated_at: Date | string }>(
+      this.db,
+      "SELECT id, text, category, target, created_at, updated_at FROM steady_goals ORDER BY created_at",
+    );
+    const settings = await rows<{ weight_target: number }>(this.db, "SELECT weight_target FROM settings WHERE id = 1");
+    const nutrition = await rows<{ kcal: number; protein_g: number; carbs_g: number; fat_g: number; fiber_g: number | null }>(
+      this.db,
+      "SELECT kcal, protein_g, carbs_g, fat_g, fiber_g FROM abbl_targets",
+    ).catch(() => []);
+    const only = nutrition.length === 1 ? nutrition[0] : null;
+    return {
+      weightGoalLb: Number(settings[0]?.weight_target ?? 0),
+      goals: found.map((goal) => ({
+        id: goal.id,
+        text: goal.text,
+        category: goal.category,
+        target: goal.target,
+        createdAt: iso(goal.created_at),
+        updatedAt: iso(goal.updated_at),
+      })),
+      nutritionTargets: only
+        ? {
+            source: "abbl" as const,
+            readOnly: true as const,
+            kcal: Number(only.kcal),
+            proteinG: Number(only.protein_g),
+            carbsG: Number(only.carbs_g),
+            fatG: Number(only.fat_g),
+            fiberG: only.fiber_g == null ? null : Number(only.fiber_g),
+          }
+        : null,
+    };
+  }
+
+  async updateGoals(input: import("./store").GoalsUpdate, now: Date) {
+    if (input.weightGoalLb != null) {
+      await this.db.query("UPDATE settings SET weight_target = $1 WHERE id = 1", [input.weightGoalLb]);
+    }
+    for (const id of input.remove ?? []) {
+      const result = await this.db.query("DELETE FROM steady_goals WHERE id = $1", [id]);
+      if ((result.rowCount ?? 0) === 0) throw new HttpError(404, "Goal not found");
+    }
+    for (const patch of input.edit ?? []) {
+      const current = await rows<{ text: string; category: string | null; target: string | null }>(
+        this.db,
+        "SELECT text, category, target FROM steady_goals WHERE id = $1",
+        [patch.id],
+      );
+      if (!current[0]) throw new HttpError(404, "Goal not found");
+      await this.db.query("UPDATE steady_goals SET text = $2, category = $3, target = $4, updated_at = $5 WHERE id = $1", [
+        patch.id,
+        patch.text ?? current[0].text,
+        patch.category !== undefined ? patch.category : current[0].category,
+        patch.target !== undefined ? patch.target : current[0].target,
+        now,
+      ]);
+    }
+    for (const added of input.add ?? []) {
+      await this.db.query("INSERT INTO steady_goals (id, text, category, target, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$5)", [
+        randomUUID(),
+        added.text,
+        added.category,
+        added.target,
+        now,
+      ]);
+    }
+    return this.getGoals();
+  }
+
+  async dayNotes(start: string, end: string) {
+    const found = await rows<{ session_date: string; note: string; updated_at: Date | string }>(
+      this.db,
+      "SELECT session_date::text, note, updated_at FROM steady_day_notes WHERE session_date >= $1::date AND session_date <= $2::date ORDER BY session_date",
+      [start, end],
+    );
+    return found.map((row) => ({ date: row.session_date, note: row.note, updatedAt: iso(row.updated_at) }));
+  }
+
+  async setDayNote(date: string, note: string | null, now: Date) {
+    if (note == null || note === "") {
+      await this.db.query("DELETE FROM steady_day_notes WHERE session_date = $1::date", [date]);
+      return { date, note: null };
+    }
+    await this.db.query(
+      `INSERT INTO steady_day_notes (session_date, note, updated_at) VALUES ($1::date, $2, $3)
+       ON CONFLICT (session_date) DO UPDATE SET note = EXCLUDED.note, updated_at = EXCLUDED.updated_at`,
+      [date, note, now],
+    );
+    return { date, note };
   }
 
   private async requireDay(dayId: string | null) {

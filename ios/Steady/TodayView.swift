@@ -3,7 +3,9 @@ import UIKit
 
 struct TodayView: View {
   @EnvironmentObject private var model: AppModel
-  @State private var showSettings = false
+      @State private var showSettings = false
+      @State private var showNote = false
+      @State private var noteDraft = ""
 
   var body: some View {
     ScreenStack {
@@ -90,11 +92,43 @@ struct TodayView: View {
           }
         }
         .buttonStyle(.plain)
+        Button {
+          noteDraft = today.dayNote ?? ""
+          showNote = true
+        } label: {
+          Text(today.dayNote?.isEmpty == false ? today.dayNote! : "Add a note")
+            .font(.system(size: 15))
+            .foregroundStyle(Theme.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
       } else {
         Text("Loading today…").font(.system(size: 15)).foregroundStyle(Theme.muted)
       }
     }
     .sheet(isPresented: $showSettings) { SettingsView() }
+    .sheet(isPresented: $showNote) {
+      NavigationStack {
+        ScreenStack {
+          Text("Today")
+            .font(.system(size: 22, weight: .semibold))
+            .padding(.bottom, 4)
+          TextField("How did today feel?", text: $noteDraft, axis: .vertical)
+            .font(.system(size: 17))
+          PrimaryButton(title: "Save") {
+            model.saveDayNote(noteDraft)
+            showNote = false
+          }
+        }
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("Close") { showNote = false }
+          }
+        }
+      }
+      .presentationDetents([.medium])
+    }
   }
 
   private func startLabel(_ suggestion: TodaySuggestion) -> String {

@@ -74,6 +74,11 @@ const TOOLS = [
       properties: { date: { type: "string" }, start: { type: "string" }, end: { type: "string" } },
     },
   },
+  {
+    name: "get_targets",
+    description: "Read the signed-in user's calorie, protein, carb, fat, and fiber targets. Does not change them.",
+    inputSchema: { type: "object", properties: {} },
+  },
 ];
 
 function sendRpc(req: Request, res: Response, body: unknown, status = 200) {
@@ -166,6 +171,9 @@ async function callTool(store: AbblStore, user: AbblUser, clientName: string, na
       days: [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, totals]) => ({ date, totals })),
       totals: totalNutrients(all),
     };
+  }
+  if (name === "get_targets") {
+    return { targets: await store.getTargets(user.id) };
   }
   throw new HttpError(400, "Unknown tool");
 }

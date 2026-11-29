@@ -64,6 +64,7 @@ function sessionFrom(row: SessionRow, moves: MoveLog[]): MobilitySession {
     date: row.session_date,
     note: row.note,
     completed: row.completed_at != null,
+    completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
     moves,
   };
 }

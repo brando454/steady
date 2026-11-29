@@ -192,6 +192,21 @@ final class AppModel: ObservableObject {
     scheduleRefresh()
   }
 
+  func saveDayNote(_ text: String) {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    today?.dayNote = trimmed.isEmpty ? nil : trimmed
+    enqueue { await self.saveDayNoteNow(trimmed) }
+  }
+
+  private func saveDayNoteNow(_ text: String) async {
+    do {
+      let saved = try await api.saveDayNote(text)
+      if today != nil { today?.dayNote = saved.note }
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
   func refreshToday() async {
     let day = Boise.civil()
     if today?.date != day { today = cachedToday(day) }

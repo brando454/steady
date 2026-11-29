@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { rateLimit } from "../auth";
 import { HttpError, cleanText, readDate } from "../util";
 import { steadyOrigin } from "./oauth";
-import { tokenHash, type ExerciseWrite, type SetWrite, type SteadyStore, type WorkoutWrite } from "./store";
+import { tokenHash, type ExerciseWrite, type GoalsUpdate, type SetWrite, type SteadyStore, type WorkoutWrite } from "./store";
 import type { SteadyDeps } from "./oauth";
 import { civilDate, weekStartCivil } from "../../shared/time";
 import type { MobilityRepo } from "../mobility/repo";
@@ -47,7 +47,7 @@ const TOOLS = [
   { name: "list_weights", description: "Weigh-ins in a date range, plus the 7-day average, change, and hint Steady already uses.", inputSchema: { type: "object", properties: { start: { type: "string" }, end: { type: "string" } }, required: ["start", "end"] } },
   { name: "edit_weight", description: "Change a weigh-in by id.", inputSchema: { type: "object", properties: { id: { type: "string" }, date: { type: "string" }, weightLb: { type: "number" }, note: { type: ["string", "null"] } }, required: ["id"] } },
   { name: "delete_weight", description: "Delete a weigh-in.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
-  { name: "get_mobility_plan", description: "Today's Move menu: midday breaks and the evening routine, with the suggested item marked.", inputSchema: { type: "object", properties: { date: { type: "string" } } } },
+  { name: "get_mobility_plan", description: "Today's Move menu. Each item has completion done or not_done, sessionId, completedAt, and loggedMoves when a break was logged. dayNote is that date's note.", inputSchema: { type: "object", properties: { date: { type: "string" } } } },
   { name: "list_mobility", description: "Logged mobility sessions in a date range.", inputSchema: { type: "object", properties: { date: { type: "string" }, start: { type: "string" }, end: { type: "string" } } } },
   { name: "log_mobility", description: "Log a mobility break or evening routine. routine is back_core, hips, swings, upper_back, evening_hips, or evening_upper. Omit moves for a quick log of the catalog targets.", inputSchema: { type: "object", properties: { date: { type: "string" }, routine: { type: "string" }, note: { type: "string" }, quick: { type: "boolean" }, moves: { type: "array" } }, required: ["routine"] } },
   { name: "edit_mobility", description: "Change a mobility session date, note, or moves.", inputSchema: { type: "object", properties: { id: { type: "string" }, date: { type: "string" }, note: { type: ["string", "null"] }, moves: { type: "array" } }, required: ["id"] } },
@@ -57,6 +57,11 @@ const TOOLS = [
   { name: "get_mobility_catalog", description: "The editable Move catalog: routines, moves, doses, midday order, and the evening schedule.", inputSchema: { type: "object", properties: {} } },
   { name: "update_mobility_routine", description: "Change a routine. Send moves to replace its move list, in order. Omit moves to leave them. Doses are sets, targetReps, durationSec, perSide, weightLb, restSec, and maxSets for swing progression.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, kind: { type: "string" }, detail: { type: "string" }, midday: { type: "boolean" }, sortOrder: { type: "number" }, moves: { type: "array" } }, required: ["id"] } },
   { name: "set_mobility_schedule", description: "Set the evening schedule and the midday break menu. evening is seven entries, Sunday through Saturday, each a routine id or null. midday is routine ids in menu order.", inputSchema: { type: "object", properties: { evening: {}, midday: { type: "array", items: { type: "string" } } } } },
+  { name: "get_goals", description: "Brandon's written fitness goals and the weight goal in pounds. nutritionTargets, when present, is a read-only copy of the single abbl target row and is not stored in Steady.", inputSchema: { type: "object", properties: {} } },
+  { name: "update_goals", description: "Add, edit, or remove written goals, and set the weight goal in pounds. weightGoalLb updates the same goal the app uses. Send add, edit, and remove arrays. Omit a field to leave it.", inputSchema: { type: "object", properties: { weightGoalLb: { type: "number" }, add: { type: "array" }, edit: { type: "array" }, remove: { type: "array", items: { type: "string" } } } } },
+  { name: "get_day", description: "One civil date: the day note, written goals, logged workouts with completion, and the mobility menu with each item done or not done, including the session id, time, and logged values.", inputSchema: { type: "object", properties: { date: { type: "string" } }, required: ["date"] } },
+  { name: "get_day_notes", description: "Day notes for one date or an inclusive range. A missing day has no note.", inputSchema: { type: "object", properties: { date: { type: "string" }, start: { type: "string" }, end: { type: "string" } } } },
+  { name: "set_day_note", description: "Write or replace the note for one date, such as how the back felt. Send an empty note to clear it. The note is not sent to Nightscout, Loop, or HealthKit.", inputSchema: { type: "object", properties: { date: { type: "string" }, note: { type: ["string", "null"] } }, required: ["date"] } },
 ];
 
 function sendRpc(req: Request, res: Response, body: unknown, status = 200) {
@@ -137,6 +142,69 @@ function readTime(value: unknown): string {
   return value;
 }
 
+async function loggedWorkouts(store: SteadyStore, date: string) {
+  const summaries = await store.listWorkouts(date, date);
+  const full = await Promise.all(summaries.map((item) => store.getWorkout(item.id)));
+  return full.flatMap((workout) =>
+    workout
+      ? [{
+          id: workout.id,
+          name: workout.name,
+          dayId: workout.dayId,
+          status: workout.completedAt ? ("done" as const) : ("in_progress" as const),
+          startedAt: workout.startedAt,
+          completedAt: workout.completedAt,
+          exercises: workout.exercises.map((exercise) => ({
+            name: exercise.name,
+            sets: exercise.sets.map((set) => ({ weightLb: set.weightLb, reps: set.reps, durationSec: set.durationSec })),
+          })),
+        }]
+      : [],
+  );
+}
+
+function goalsUpdate(args: Record<string, unknown>): GoalsUpdate {
+  const update: GoalsUpdate = {};
+  if (args.weightGoalLb != null && args.weightGoalLb !== "") {
+    const weight = numberOrNull(args.weightGoalLb, "Weight goal", 600);
+    if (weight == null || weight < 50) throw new HttpError(400, "Weight goal looks off");
+    update.weightGoalLb = weight;
+  }
+  if (args.add != null) {
+    if (!Array.isArray(args.add)) throw new HttpError(400, "Add a list of goals");
+    update.add = args.add.map((item) => {
+      const goal = item as Record<string, unknown>;
+      return {
+        text: cleanText(goal.text, "Goal", 500),
+        category: optionalText(goal.category, "Category", 40),
+        target: optionalText(goal.target, "Target", 80),
+      };
+    });
+  }
+  if (args.edit != null) {
+    if (!Array.isArray(args.edit)) throw new HttpError(400, "Edit a list of goals");
+    update.edit = args.edit.map((item) => {
+      const goal = item as Record<string, unknown>;
+      const id = typeof goal.id === "string" ? goal.id : "";
+      if (!id) throw new HttpError(400, "Goal not found");
+      const patch: NonNullable<GoalsUpdate["edit"]>[number] = { id };
+      if (goal.text != null) patch.text = cleanText(goal.text, "Goal", 500);
+      if (goal.category !== undefined) patch.category = optionalText(goal.category, "Category", 40);
+      if (goal.target !== undefined) patch.target = optionalText(goal.target, "Target", 80);
+      return patch;
+    });
+  }
+  if (args.remove != null) {
+    if (!Array.isArray(args.remove)) throw new HttpError(400, "Remove a list of goal ids");
+    update.remove = args.remove.map((id) => {
+      if (typeof id !== "string" || !id) throw new HttpError(400, "Goal not found");
+      return id;
+    });
+  }
+  if (update.weightGoalLb == null && !update.add && !update.edit && !update.remove) throw new HttpError(400, "Send a weight goal or a goal change");
+  return update;
+}
+
 async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, name: string, args: Record<string, unknown>, now: Date) {
   await store.purgeDeletedWorkouts(now);
   await plan.purgeDeleted(now);
@@ -153,15 +221,35 @@ async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, 
   }
   if (name === "get_plan") {
     const date = readDate(args.date);
-    const days = await store.plan();
-    const workouts = await store.listWorkouts(date, date);
-    return { date, weekStart: weekStartCivil(date), days, workouts };
+    const [days, workouts, goals, notes] = await Promise.all([
+      store.plan(),
+      loggedWorkouts(store, date),
+      store.getGoals(),
+      store.dayNotes(date, date),
+    ]);
+    return {
+      date,
+      weekStart: weekStartCivil(date),
+      dayNote: notes[0]?.note ?? null,
+      goals,
+      days: days.map((day) => {
+        const match = workouts.find((workout) => workout.dayId === day.id);
+        return {
+          ...day,
+          completion: match
+            ? { status: match.status, sessionId: match.id, startedAt: match.startedAt, completedAt: match.completedAt, exercises: match.exercises }
+            : { status: "not_done" as const, sessionId: null, startedAt: null, completedAt: null, exercises: [] },
+        };
+      }),
+      workouts,
+    };
   }
   if (name === "get_next_workout") {
     const date = args.date == null || args.date === "" ? civilDate(now) : readDate(args.date);
     const workout = await store.nextWorkout(date);
     if (!workout) throw new HttpError(404, "No workout is planned");
-    return { workout };
+    const loggedToday = await loggedWorkouts(store, date);
+    return { workout, loggedToday };
   }
   if (name === "log_workout" || name === "edit_workout") {
     const catalog = await store.listExercises();
@@ -245,7 +333,36 @@ async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, 
   }
   if (name === "get_mobility_plan") {
     const date = args.date == null || args.date === "" ? civilDate(now) : readDate(args.date);
-    return mobility.day(plan, date);
+    const menu = await mobility.day(plan, date);
+    const notes = await store.dayNotes(date, date);
+    return { ...menu, dayNote: notes[0]?.note ?? null };
+  }
+  if (name === "get_goals") return store.getGoals();
+  if (name === "update_goals") {
+    const goals = await store.updateGoals(goalsUpdate(args), now);
+    await store.insertAudit({ action: "update_goals", targetKind: "goal", targetId: null, clientName: client }, now);
+    return goals;
+  }
+  if (name === "get_day") {
+    const date = readDate(args.date);
+    const [menu, workouts, goals, notes] = await Promise.all([
+      mobility.day(plan, date),
+      loggedWorkouts(store, date),
+      store.getGoals(),
+      store.dayNotes(date, date),
+    ]);
+    return { date, dayNote: notes[0]?.note ?? null, goals, mobility: menu, workouts };
+  }
+  if (name === "get_day_notes") {
+    const range = rangeOf(args);
+    return { ...range, notes: await store.dayNotes(range.start, range.end) };
+  }
+  if (name === "set_day_note") {
+    const date = readDate(args.date);
+    const note = args.note == null || args.note === "" ? null : cleanText(args.note, "Note", 500);
+    const saved = await store.setDayNote(date, note, now);
+    await store.insertAudit({ action: "set_day_note", targetKind: "note", targetId: null, clientName: client }, now);
+    return saved;
   }
   if (name === "list_mobility") {
     const range = rangeOf(args);

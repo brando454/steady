@@ -627,7 +627,22 @@ export async function getToday(): Promise<TodayDTO> {
       : null,
     weekDone: week.doneCount,
     weekTotal: week.total,
+    dayNote: (await rows<{ note: string }>(pool, "SELECT note FROM steady_day_notes WHERE session_date = $1::date", [today]))[0]?.note ?? null,
   };
+}
+
+export async function saveDayNote(dateInput: unknown, noteInput: unknown): Promise<{ date: string; note: string | null }> {
+  const date = dateInput == null || dateInput === "" ? civilDate(new Date()) : readDate(dateInput);
+  const note = noteInput == null || String(noteInput).trim() === "" ? null : String(noteInput).trim().slice(0, 500);
+  if (note == null) await pool.query("DELETE FROM steady_day_notes WHERE session_date = $1::date", [date]);
+  else {
+    await pool.query(
+      `INSERT INTO steady_day_notes (session_date, note, updated_at) VALUES ($1::date, $2, now())
+       ON CONFLICT (session_date) DO UPDATE SET note = EXCLUDED.note, updated_at = now()`,
+      [date, note],
+    );
+  }
+  return { date, note };
 }
 
 type ExerciseInfo = { id: string; name: string; pattern_key: string; is_cardio: boolean };
