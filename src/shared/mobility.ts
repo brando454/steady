@@ -82,9 +82,9 @@ export const ROUTINES: Routine[] = [
     detail: "Couch stretch, 90/90 rotations, hamstring floss, ankle rocks, deep squat hold, glute bridges",
     moves: [
       { id: "evening-couch", name: "Couch stretch", kind: "timed", perSide: true, sets: 1, targetReps: null, durationSec: 120, weightLb: null, restSec: null, note: "2 min per side." },
-      { id: "evening-90-rotations", name: "90/90 hip rotations", kind: "reps", perSide: false, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
-      { id: "hamstring-floss", name: "Hamstring floss", kind: "reps", perSide: true, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
-      { id: "ankle-rocks", name: "Ankle rocks", kind: "reps", perSide: true, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
+      { id: "evening-90-rotations", name: "90/90 hip rotations", kind: "reps", perSide: true, sets: 2, targetReps: 6, durationSec: null, weightLb: null, restSec: null, note: "2 × 6 per side." },
+      { id: "hamstring-floss", name: "Hamstring floss", kind: "reps", perSide: true, sets: 1, targetReps: 10, durationSec: null, weightLb: null, restSec: null, note: "10 per side." },
+      { id: "ankle-rocks", name: "Ankle rocks", kind: "reps", perSide: true, sets: 1, targetReps: 10, durationSec: null, weightLb: null, restSec: null, note: "10 per side." },
       { id: "deep-squat-hold", name: "Deep squat hold", kind: "timed", perSide: false, sets: 1, targetReps: null, durationSec: 120, weightLb: null, restSec: null, note: "2 min." },
       { id: "glute-bridges", name: "Glute bridges", kind: "reps", perSide: false, sets: 2, targetReps: 12, durationSec: null, weightLb: null, restSec: null, note: "2 × 12." },
     ],
@@ -95,11 +95,11 @@ export const ROUTINES: Routine[] = [
     kind: "evening",
     detail: "Thoracic extensions, open books, wall slides, band dislocates, doorway stretch",
     moves: [
-      { id: "thoracic-extensions", name: "Foam roller thoracic extensions", kind: "reps", perSide: false, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
+      { id: "thoracic-extensions", name: "Foam roller thoracic extensions", kind: "reps", perSide: false, sets: 3, targetReps: 3, durationSec: null, weightLb: null, restSec: null, note: "3 spots × 3 breaths." },
       { id: "open-books-evening", name: "Open books", kind: "reps", perSide: true, sets: 1, targetReps: 10, durationSec: null, weightLb: null, restSec: null, note: "10 per side." },
-      { id: "wall-slides", name: "Wall slides", kind: "reps", perSide: false, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
-      { id: "band-dislocates", name: "Band dislocates", kind: "reps", perSide: false, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a count." },
-      { id: "doorway-stretch", name: "Doorway lat/pec stretch", kind: "timed", perSide: true, sets: 1, targetReps: null, durationSec: null, weightLb: null, restSec: null, note: "The plan does not set a duration. Hold as long as you like, then switch sides." },
+      { id: "wall-slides", name: "Wall slides", kind: "reps", perSide: false, sets: 2, targetReps: 10, durationSec: null, weightLb: null, restSec: null, note: "2 × 10." },
+      { id: "band-dislocates", name: "Band dislocates", kind: "reps", perSide: false, sets: 2, targetReps: 10, durationSec: null, weightLb: null, restSec: null, note: "2 × 10." },
+      { id: "doorway-stretch", name: "Doorway lat/pec stretch", kind: "timed", perSide: true, sets: 1, targetReps: null, durationSec: 30, weightLb: null, restSec: null, note: "30 sec per side." },
     ],
   },
 ];

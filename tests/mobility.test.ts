@@ -57,6 +57,24 @@ test("per-side holds switch for three seconds, and a tap skips the switch", () =
   const timed = ROUTINES.flatMap((routine) => routine.moves).filter((move) => move.kind === "timed" && move.perSide);
   assert.ok(timed.some((move) => move.id === "couch-stretch-break"));
   assert.ok(timed.some((move) => move.id === "evening-couch"));
-  assert.ok(timed.some((move) => move.id === "doorway-stretch"));
+  const doorway = timed.find((move) => move.id === "doorway-stretch");
+  assert.equal(doorway?.durationSec, 30);
+  assert.equal(doorway?.perSide, true);
   assert.equal(ROUTINES.find((routine) => routine.id === "hips")?.moves.find((move) => move.id === "goblet-squat-hold")?.perSide, false);
+});
+
+test("evening moves use the approved doses", () => {
+  const hips = ROUTINES.find((routine) => routine.id === "evening_hips")!;
+  const upper = ROUTINES.find((routine) => routine.id === "evening_upper")!;
+  const byId = (id: string) => [...hips.moves, ...upper.moves].find((move) => move.id === id);
+  assert.deepEqual(
+    [byId("evening-90-rotations")?.sets, byId("evening-90-rotations")?.targetReps, byId("evening-90-rotations")?.perSide],
+    [2, 6, true],
+  );
+  assert.equal(byId("hamstring-floss")?.targetReps, 10);
+  assert.equal(byId("ankle-rocks")?.targetReps, 10);
+  assert.deepEqual([byId("thoracic-extensions")?.sets, byId("thoracic-extensions")?.targetReps], [3, 3]);
+  assert.deepEqual([byId("wall-slides")?.sets, byId("wall-slides")?.targetReps], [2, 10]);
+  assert.deepEqual([byId("band-dislocates")?.sets, byId("band-dislocates")?.targetReps], [2, 10]);
+  assert.equal(byId("doorway-stretch")?.kind, "timed");
 });
