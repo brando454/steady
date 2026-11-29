@@ -61,15 +61,9 @@ enum WidgetTodayLoader {
     let snapshot = WidgetSnapshot(
       date: payload.date,
       updatedAt: Date(),
-      caloriesEaten: payload.totals.calories,
-      caloriesTarget: payload.targets.calories,
-      caloriesLeft: payload.left.calories,
-      proteinEaten: payload.totals.protein,
-      proteinTarget: payload.targets.protein,
-      carbsEaten: payload.totals.carbs,
-      carbsTarget: payload.targets.carbs,
-      fatEaten: payload.totals.fat,
-      fatTarget: payload.targets.fat
+      line: payload.move?.line ?? "Move today",
+      breaks: 0,
+      evenings: 0
     )
     AppGroup.saveSnapshot(snapshot)
     return snapshot
@@ -78,31 +72,17 @@ enum WidgetTodayLoader {
 
 private struct WidgetTodayPayload: Decodable {
   var date: String
-  var targets: Macros
-  var totals: Macros
-  var left: Macros
-
-  struct Macros: Decodable {
-    var calories: Double
-    var protein: Double
-    var carbs: Double
-    var fat: Double
-  }
+  var move: MoveLine?
+  struct MoveLine: Decodable { var line: String }
 }
 
 extension WidgetSnapshot {
   static let sample = WidgetSnapshot(
     date: "Today",
     updatedAt: Date(),
-    caloriesEaten: 1200,
-    caloriesTarget: 3000,
-    caloriesLeft: 1800,
-    proteinEaten: 80,
-    proteinTarget: 190,
-    carbsEaten: 90,
-    carbsTarget: 330,
-    fatEaten: 30,
-    fatTarget: 85
+    line: "Back and core · Hip mobility",
+    breaks: 0,
+    evenings: 0
   )
 }
 
@@ -112,7 +92,7 @@ struct SteadyHomeWidget: Widget {
       SteadyWidgetView(entry: entry)
     }
     .configurationDisplayName("Steady")
-    .description("Today's calories and macros. Tap to log food.")
+    .description("Today's mobility. Tap to open Move.")
     .supportedFamilies([.systemSmall, .systemMedium])
   }
 }
@@ -137,42 +117,33 @@ struct SteadyWidgetView: View {
       }
     }
     .containerBackground(Theme.card, for: .widget)
-    .widgetURL(URL(string: "steady://food"))
+    .widgetURL(URL(string: "steady://move"))
   }
 
   private func small(_ snapshot: WidgetSnapshot) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("\(Format.grouped(snapshot.caloriesLeft))")
-        .font(.system(size: 28, weight: .semibold))
-        .foregroundStyle(Theme.text)
-        .monospacedDigit()
-      Text(snapshot.caloriesLeft < 0 ? "kcal over" : "kcal left")
-        .font(.system(size: 12))
+      Text("Move")
+        .font(.system(size: 13))
         .foregroundStyle(Theme.muted)
+      Text(snapshot.line)
+        .font(.system(size: 17, weight: .semibold))
+        .foregroundStyle(Theme.text)
       Spacer(minLength: 0)
-      MacroLine(name: "Protein", eaten: snapshot.proteinEaten, target: snapshot.proteinTarget)
     }
   }
 
   private func medium(_ snapshot: WidgetSnapshot) -> some View {
-    HStack(alignment: .center, spacing: 14) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text("\(Format.grouped(snapshot.caloriesLeft))")
-          .font(.system(size: 28, weight: .semibold))
-          .foregroundStyle(Theme.text)
-          .monospacedDigit()
-        Text(snapshot.caloriesLeft < 0 ? "kcal over" : "kcal left")
-          .font(.system(size: 12))
-          .foregroundStyle(Theme.muted)
-        Text(Boise.updatedLine(snapshot.updatedAt))
-          .font(.system(size: 11))
-          .foregroundStyle(Theme.foot)
-      }
-      VStack(alignment: .leading, spacing: 8) {
-        MacroLine(name: "Protein", eaten: snapshot.proteinEaten, target: snapshot.proteinTarget)
-        MacroLine(name: "Carbs", eaten: snapshot.carbsEaten, target: snapshot.carbsTarget)
-        MacroLine(name: "Fat", eaten: snapshot.fatEaten, target: snapshot.fatTarget)
-      }
+    VStack(alignment: .leading, spacing: 6) {
+      Text("Move today")
+        .font(.system(size: 13))
+        .foregroundStyle(Theme.muted)
+      Text(snapshot.line)
+        .font(.system(size: 20, weight: .semibold))
+        .foregroundStyle(Theme.text)
+      Text(Boise.updatedLine(snapshot.updatedAt))
+        .font(.system(size: 11))
+        .foregroundStyle(Theme.foot)
+      Spacer(minLength: 0)
     }
   }
 }

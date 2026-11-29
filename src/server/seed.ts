@@ -12,21 +12,6 @@ import {
 import { addDays, civilDate, wallTimeToUtc, weekStartCivil } from "../shared/time";
 import type { Perf } from "../shared/logic";
 
-const FAVORITES: Array<[string, number, number, number, number, string | null]> = [
-  ["Eggs, oats, and berries", 680, 38, 72, 24, "3 eggs, 80 g oats, berries, splash of milk"],
-  ["Protein shake and banana", 320, 42, 28, 6, "Fairlife and a scoop"],
-  ["Chicken rice bowl", 740, 58, 70, 22, "About 200 g chicken, rice, salsa"],
-  ["Greek yogurt and granola", 420, 32, 48, 12, null],
-  ["Turkey sandwich", 560, 40, 52, 18, null],
-  ["Salmon, potatoes, and greens", 690, 48, 45, 32, null],
-  ["Cottage cheese and fruit", 280, 32, 22, 6, null],
-  ["Beef burrito bowl", 780, 52, 68, 30, null],
-  ["Overnight oats", 510, 30, 70, 14, null],
-  ["Fairlife and cereal", 340, 22, 48, 6, null],
-  ["Tuna rice cakes", 390, 36, 38, 8, null],
-  ["Steak and rice", 820, 62, 60, 32, null],
-];
-
 const WEIGHT_BY_AGE: Record<number, number> = {
   0: 214.9,
   1: 215.3,
@@ -134,30 +119,8 @@ export async function seedIfEmpty(): Promise<void> {
         JSON.stringify(DEFAULT_SETTINGS.ramp),
       ],
     );
-    for (let index = 0; index < FAVORITES.length; index += 1) {
-      const [name, calories, protein, carbs, fat, note] = FAVORITES[index];
-      await client.query(
-        `INSERT INTO favorites (id, name, calories, protein, carbs, fat, note, last_used_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [randomUUID(), name, calories, protein, carbs, fat, note, new Date(Date.now() - index * 3_600_000)],
-      );
-    }
     if (!includeSamples) return;
 
-    const meals = [
-      ["06:20", today, "Eggs, oats, and berries", 680, 38, 72, 24, "3 eggs, 80 g oats, berries, splash of milk"],
-      ["09:45", today, "Protein shake and banana", 320, 42, 28, 6, "Fairlife and a scoop"],
-      ["12:30", today, "Chicken rice bowl", 740, 58, 70, 22, "About 200 g chicken, rice, salsa"],
-      ["07:05", addDays(today, -1), "Overnight oats", 510, 30, 70, 14, null],
-      ["18:40", addDays(today, -1), "Salmon, potatoes, and greens", 690, 48, 45, 32, null],
-    ] as const;
-    for (const [time, date, name, calories, protein, carbs, fat, note] of meals) {
-      await client.query(
-        `INSERT INTO meals (id, logged_at, name, calories, protein, carbs, fat, note, sample)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true)`,
-        [randomUUID(), wallTimeToUtc(date, time), name, calories, protein, carbs, fat, note],
-      );
-    }
     for (const [age, weight] of Object.entries(WEIGHT_BY_AGE)) {
       const date = addDays(today, -Number(age));
       await client.query(

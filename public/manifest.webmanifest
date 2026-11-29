@@ -1,7 +1,7 @@
 {
   "name": "Steady",
   "short_name": "Steady",
-  "description": "Workouts, meals, and body weight.",
+  "description": "Workouts, mobility, and body weight.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -5,6 +5,8 @@ import { steadyOrigin } from "./oauth";
 import { tokenHash, type ExerciseWrite, type SetWrite, type SteadyStore, type WorkoutWrite } from "./store";
 import type { SteadyDeps } from "./oauth";
 import { civilDate, weekStartCivil } from "../../shared/time";
+import type { MobilityRepo } from "../mobility/repo";
+import * as mobility from "../mobility/service";
 
 const PROTOCOL = "2025-03-26";
 const SUPPORTED = new Set(["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]);
@@ -45,6 +47,16 @@ const TOOLS = [
   { name: "list_weights", description: "Weigh-ins in a date range, plus the 7-day average, change, and hint Steady already uses.", inputSchema: { type: "object", properties: { start: { type: "string" }, end: { type: "string" } }, required: ["start", "end"] } },
   { name: "edit_weight", description: "Change a weigh-in by id.", inputSchema: { type: "object", properties: { id: { type: "string" }, date: { type: "string" }, weightLb: { type: "number" }, note: { type: ["string", "null"] } }, required: ["id"] } },
   { name: "delete_weight", description: "Delete a weigh-in.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "get_mobility_plan", description: "Today's Move menu: midday breaks and the evening routine, with the suggested item marked.", inputSchema: { type: "object", properties: { date: { type: "string" } } } },
+  { name: "list_mobility", description: "Logged mobility sessions in a date range.", inputSchema: { type: "object", properties: { date: { type: "string" }, start: { type: "string" }, end: { type: "string" } } } },
+  { name: "log_mobility", description: "Log a mobility break or evening routine. routine is back_core, hips, swings, upper_back, evening_hips, or evening_upper. Omit moves for a quick log of the catalog targets.", inputSchema: { type: "object", properties: { date: { type: "string" }, routine: { type: "string" }, note: { type: "string" }, quick: { type: "boolean" }, moves: { type: "array" } }, required: ["routine"] } },
+  { name: "edit_mobility", description: "Change a mobility session date, note, or moves.", inputSchema: { type: "object", properties: { id: { type: "string" }, date: { type: "string" }, note: { type: ["string", "null"] }, moves: { type: "array" } }, required: ["id"] } },
+  { name: "delete_mobility", description: "Soft-delete a mobility session for 30 days. It leaves lists until restored.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "restore_mobility", description: "Restore a soft-deleted mobility session.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "list_deleted_mobility", description: "Mobility sessions deleted in the last 30 days.", inputSchema: { type: "object", properties: {} } },
+  { name: "get_mobility_catalog", description: "The editable Move catalog: routines, moves, doses, midday order, and the evening schedule.", inputSchema: { type: "object", properties: {} } },
+  { name: "update_mobility_routine", description: "Change a routine. Send moves to replace its move list, in order. Omit moves to leave them. Doses are sets, targetReps, durationSec, perSide, weightLb, restSec, and maxSets for swing progression.", inputSchema: { type: "object", properties: { id: { type: "string" }, title: { type: "string" }, kind: { type: "string" }, detail: { type: "string" }, midday: { type: "boolean" }, sortOrder: { type: "number" }, moves: { type: "array" } }, required: ["id"] } },
+  { name: "set_mobility_schedule", description: "Set the evening schedule and the midday break menu. evening is seven entries, Sunday through Saturday, each a routine id or null. midday is routine ids in menu order.", inputSchema: { type: "object", properties: { evening: {}, midday: { type: "array", items: { type: "string" } } } } },
 ];
 
 function sendRpc(req: Request, res: Response, body: unknown, status = 200) {
@@ -125,8 +137,9 @@ function readTime(value: unknown): string {
   return value;
 }
 
-async function callTool(store: SteadyStore, client: string, name: string, args: Record<string, unknown>, now: Date) {
+async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, name: string, args: Record<string, unknown>, now: Date) {
   await store.purgeDeletedWorkouts(now);
+  await plan.purgeDeleted(now);
   if (name === "list_exercises") return { exercises: await store.listExercises() };
   if (name === "list_workouts") {
     const range = rangeOf(args);
@@ -230,11 +243,62 @@ async function callTool(store: SteadyStore, client: string, name: string, args: 
     await store.insertAudit({ action: "delete_weight", targetKind: "weight", targetId: id, clientName: client }, now);
     return { ok: true, id };
   }
+  if (name === "get_mobility_plan") {
+    const date = args.date == null || args.date === "" ? civilDate(now) : readDate(args.date);
+    return mobility.day(plan, date);
+  }
+  if (name === "list_mobility") {
+    const range = rangeOf(args);
+    return { sessions: await mobility.list(plan, range.start, range.end) };
+  }
+  if (name === "log_mobility") {
+    const routine = typeof args.routine === "string" ? args.routine : "";
+    if (!routine) throw new HttpError(400, "Unknown routine");
+    const session = await mobility.log(plan, { ...args, routine, date: args.date == null || args.date === "" ? civilDate(now) : readDate(args.date) }, { kind: "ai", client });
+    await store.insertAudit({ action: "log_mobility", targetKind: "mobility", targetId: session.id, clientName: client }, now);
+    return { session };
+  }
+  if (name === "edit_mobility") {
+    const id = typeof args.id === "string" ? args.id : "";
+    if (!id) throw new HttpError(404, "Session not found");
+    const session = await mobility.edit(plan, id, args);
+    await store.insertAudit({ action: "edit_mobility", targetKind: "mobility", targetId: id, clientName: client }, now);
+    return { session };
+  }
+  if (name === "delete_mobility") {
+    const id = typeof args.id === "string" ? args.id : "";
+    if (!id) throw new HttpError(404, "Session not found");
+    await mobility.remove(plan, id, now);
+    await store.insertAudit({ action: "delete_mobility", targetKind: "mobility", targetId: id, clientName: client }, now);
+    return { ok: true, id };
+  }
+  if (name === "restore_mobility") {
+    const id = typeof args.id === "string" ? args.id : "";
+    if (!id) throw new HttpError(404, "Session not found");
+    const session = await mobility.restore(plan, id, now);
+    await store.insertAudit({ action: "restore_mobility", targetKind: "mobility", targetId: id, clientName: client }, now);
+    return { session };
+  }
+  if (name === "list_deleted_mobility") return { sessions: await mobility.listDeleted(plan, now) };
+  if (name === "get_mobility_catalog") return mobility.catalog(plan);
+  if (name === "update_mobility_routine") {
+    const id = typeof args.id === "string" ? args.id : "";
+    if (!id) throw new HttpError(400, "Unknown routine");
+    const routine = await mobility.updateRoutine(plan, id, args);
+    await store.insertAudit({ action: "update_mobility_routine", targetKind: "mobility", targetId: null, clientName: client }, now);
+    return { routine };
+  }
+  if (name === "set_mobility_schedule") {
+    const saved = await mobility.setSchedule(plan, args);
+    await store.insertAudit({ action: "set_mobility_schedule", targetKind: "mobility", targetId: null, clientName: client }, now);
+    return { evening: saved.evening, midday: saved.midday };
+  }
   throw new HttpError(400, "Unknown tool");
 }
 
 export function createSteadyMcpRouter(deps: SteadyDeps): Router {
   const store = deps.store;
+  const plan = deps.mobility;
   const now = deps.now ?? (() => new Date());
   const router = Router();
   router.use((req, res, next) => {
@@ -320,7 +384,7 @@ export function createSteadyMcpRouter(deps: SteadyDeps): Router {
         const tool = typeof params.name === "string" ? params.name : "";
         const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? (params.arguments as Record<string, unknown>) : {};
         try {
-          const structured = await callTool(store, api.name.slice(0, 80), tool, args, clock);
+          const structured = await callTool(store, plan, api.name.slice(0, 80), tool, args, clock);
           sendRpc(req, res, {
             jsonrpc: "2.0",
             id,

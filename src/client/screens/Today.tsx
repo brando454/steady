@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { api, formatInt, formatQty, messageOf } from "../api";
+import { api, messageOf } from "../api";
 import { msUntilNextCivilMidnight } from "../../shared/dayRollover";
 import { shouldCelebrate } from "../../shared/logic";
 import { civilDate } from "../../shared/time";
 import type { SessionDTO, TodayDTO } from "../../shared/types";
+import { DayGlucoseChart } from "../DayGlucose";
 import { WorkoutGlucoseView } from "../WorkoutGlucose";
-import { Banner, Macro, Ring, useNav } from "../ui";
+import { Banner, useNav } from "../ui";
 
 export function TodayScreen() {
   const { go } = useNav();
@@ -96,7 +97,6 @@ export function TodayScreen() {
     );
   }
 
-  const over = today.left.calories < 0;
   const suggestion = today.suggestion;
   const startLabel = suggestion?.status === "in_progress" ? "Resume workout" : "Start workout";
 
@@ -110,19 +110,7 @@ export function TodayScreen() {
       </div>
       <h1>{today.greeting}</h1>
       <Banner text={error} />
-      <section className="card overview">
-        <Ring
-          consumed={today.totals.calories}
-          target={today.targets.calories}
-          center={formatInt(Math.abs(today.left.calories))}
-          caption={over ? "kcal over" : "kcal left"}
-        />
-        <div className="macro-stack">
-          <Macro name="Protein" value={today.totals.protein} target={today.targets.protein} unit="g" />
-          <Macro name="Carbs" value={today.totals.carbs} target={today.targets.carbs} unit="g" />
-          <Macro name="Fat" value={today.totals.fat} target={today.targets.fat} unit="g" />
-        </div>
-      </section>
+      {today.glucoseDay && <DayGlucoseChart day={today.glucoseDay} />}
 
       {suggestion?.completedToday ? (
         <CompletedToday suggestion={suggestion} onView={() => suggestion.sessionId && go(`/workout/session/${suggestion.sessionId}`)} />
@@ -145,19 +133,12 @@ export function TodayScreen() {
       )}
 
       <section className="card">
-        <h2>Meals</h2>
-        {today.meals.length === 0 && <p className="quiet">No meals yet.</p>}
-        {today.meals.map((meal) => (
-          <button key={meal.id} type="button" className="meal-row" onClick={() => go(`/food?edit=${meal.id}&date=${meal.date}`)}>
-            <span>
-              <span className="meal-name">{meal.name}</span>
-              <small className="quiet">{meal.timeLabel}</small>
-            </span>
-            <small className="quiet meal-side">
-              {formatInt(meal.calories)} kcal, {formatQty(meal.protein)} g protein
-            </small>
-          </button>
-        ))}
+        <h2>Move today</h2>
+        <p>{today.move.line}</p>
+        <p className="quiet">{today.move.weekLine}</p>
+        <button type="button" className="secondary" onClick={() => go("/move")}>
+          Open Move
+        </button>
       </section>
     </>
   );

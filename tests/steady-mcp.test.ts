@@ -5,6 +5,7 @@ import test from "node:test";
 import express from "express";
 import { signSession } from "../src/server/auth";
 import { attachSteadyPublic, attachSteadyTokens } from "../src/server/steady/mount";
+import { MemoryMobility } from "../src/server/mobility/memory";
 import { MemorySteadyStore } from "../src/server/steady/store";
 import { HttpError } from "../src/server/util";
 
@@ -13,7 +14,7 @@ const PASSCODE = "steady-test-pass";
 function listen(store: MemorySteadyStore, now: () => Date = () => new Date("2026-11-27T18:00:00.000Z")) {
   const app = express();
   app.use(express.json());
-  const deps = { store, passcode: PASSCODE, now };
+  const deps = { store, passcode: PASSCODE, now, mobility: new MemoryMobility() };
   attachSteadyPublic(app, deps);
   attachSteadyTokens(app, deps);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -281,5 +282,112 @@ test("deleted Steady workouts purge after 30 days and tokens are rate limited", 
     assert.equal(limited, 1);
   } finally {
     await server.close();
+  }
+});
+
+test("Steady MCP reads and edits the mobility plan and logs", async () => {
+  let clock = new Date("2026-11-27T18:00:00.000Z");
+  const store = new MemorySteadyStore();
+  seed(store);
+  const mobility = new MemoryMobility();
+  const app = express();
+  app.use(express.json());
+  const deps = { store, passcode: PASSCODE, mobility, now: () => clock };
+  attachSteadyPublic(app, deps);
+  attachSteadyTokens(app, deps);
+  const server = createServer(app);
+  const base = await new Promise<string>((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("no port");
+      resolve(`http://127.0.0.1:${address.port}`);
+    });
+  });
+  try {
+    const session = signSession(PASSCODE);
+    const created = await json(
+      await fetch(`${base}/api/steady/tokens`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Move" }),
+      }),
+    );
+    const token = (created.body.token as { token: string }).token;
+    const listed = await mcp(base, token, "tools/list");
+    const names = ((listed.body.result as { tools: Array<{ name: string }> }).tools).map((item) => item.name);
+    for (const name of [
+      "get_mobility_plan",
+      "get_mobility_catalog",
+      "list_mobility",
+      "log_mobility",
+      "edit_mobility",
+      "delete_mobility",
+      "restore_mobility",
+      "list_deleted_mobility",
+      "update_mobility_routine",
+      "set_mobility_schedule",
+    ]) {
+      assert.equal(names.includes(name), true, name);
+    }
+    const plan = await tool(base, token, "get_mobility_plan", { date: "2026-11-27" });
+    const menu = plan.result.structuredContent as { breaks: Array<{ routineId: string; state: string }>; evening: Array<{ routineId: string }> };
+    assert.equal(menu.breaks[0].routineId, "back_core");
+    assert.equal(menu.breaks[0].state, "next");
+    assert.equal(menu.evening[0].routineId, "evening_hips");
+    const logged = await tool(base, token, "log_mobility", { date: "2026-11-27", routine: "hips", quick: true });
+    assert.equal(logged.result.isError, false);
+    const sessionId = (logged.result.structuredContent?.session as { id: string; moves: Array<{ durationSec: number | null }> }).id;
+    assert.equal((logged.result.structuredContent?.session as { moves: Array<{ moveId: string; durationSec: number | null }> }).moves.find((move) => move.moveId === "couch-stretch-break")?.durationSec, 45);
+    const edited = await tool(base, token, "edit_mobility", { id: sessionId, note: "after lunch" });
+    assert.equal((edited.result.structuredContent?.session as { note: string }).note, "after lunch");
+    const range = await tool(base, token, "list_mobility", { date: "2026-11-27" });
+    assert.equal((range.result.structuredContent?.sessions as unknown[]).length, 1);
+    await tool(base, token, "delete_mobility", { id: sessionId });
+    const hidden = await tool(base, token, "list_mobility", { date: "2026-11-27" });
+    assert.equal((hidden.result.structuredContent?.sessions as unknown[]).length, 0);
+    const deleted = await tool(base, token, "list_deleted_mobility", {});
+    assert.equal((deleted.result.structuredContent?.sessions as Array<{ id: string }>)[0].id, sessionId);
+    const restored = await tool(base, token, "restore_mobility", { id: sessionId });
+    assert.equal(restored.result.isError, false);
+    await tool(base, token, "delete_mobility", { id: sessionId });
+    clock = new Date(clock.getTime() + 31 * 24 * 60 * 60 * 1000);
+    const purged = await tool(base, token, "list_deleted_mobility", {});
+    assert.equal((purged.result.structuredContent?.sessions as unknown[]).length, 0);
+    const gone = await tool(base, token, "restore_mobility", { id: sessionId });
+    assert.equal(gone.result.isError, true);
+
+    const catalog = await tool(base, token, "get_mobility_catalog", {});
+    const stored = catalog.result.structuredContent as { routines: Array<{ id: string; moves: Array<{ id: string; durationSec: number | null; maxSets?: number | null; sets: number }> }>; swingSets: number };
+    assert.equal(stored.swingSets, 3);
+    assert.equal(stored.routines.find((routine) => routine.id === "swings")?.moves[0].maxSets, 5);
+    const doorway = stored.routines.find((routine) => routine.id === "evening_upper")?.moves.find((move) => move.id === "doorway-stretch");
+    assert.equal(doorway?.durationSec, 30);
+    const upper = stored.routines.find((routine) => routine.id === "evening_upper");
+    const changed = await tool(base, token, "update_mobility_routine", {
+      id: "evening_upper",
+      moves: upper?.moves.map((move) => (move.id === "doorway-stretch" ? { ...move, durationSec: 45 } : move)),
+    });
+    assert.equal(changed.result.isError, false);
+    const again = await tool(base, token, "get_mobility_catalog", {});
+    const savedDoor = (again.result.structuredContent as { routines: Array<{ id: string; moves: Array<{ id: string; durationSec: number | null }> }> }).routines
+      .find((routine) => routine.id === "evening_upper")
+      ?.moves.find((move) => move.id === "doorway-stretch");
+    assert.equal(savedDoor?.durationSec, 45);
+    const scheduled = await tool(base, token, "set_mobility_schedule", {
+      evening: [null, "evening_hips", "evening_upper", "evening_hips", "evening_upper", "evening_hips", "evening_hips"],
+      midday: ["swings", "hips", "back_core", "upper_back"],
+    });
+    assert.equal((scheduled.result.structuredContent?.midday as string[])[0], "swings");
+    const saturday = await tool(base, token, "get_mobility_plan", { date: "2026-11-28" });
+    const saturdayMenu = saturday.result.structuredContent as { breaks: unknown[]; evening: Array<{ routineId: string; state: string }> };
+    assert.equal(saturdayMenu.breaks.length, 0);
+    assert.equal(saturdayMenu.evening[0].routineId, "evening_hips");
+    const monday = await tool(base, token, "get_mobility_plan", { date: "2026-11-23" });
+    assert.equal((monday.result.structuredContent as { breaks: Array<{ routineId: string; state: string }> }).breaks[0].routineId, "swings");
+    const audits = await store.listAudits();
+    assert.equal(JSON.stringify(audits).includes("doorway"), false);
+    assert.equal(audits.some((event) => event.action === "update_mobility_routine" && event.targetKind === "mobility"), true);
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
   }
 });

@@ -140,20 +140,17 @@ export type WeekDTO = {
 export type WidgetTodayDTO = {
   date: string;
   updatedAt: string;
-  calories: { eaten: number; target: number; left: number };
-  protein: { eaten: number; target: number };
-  carbs: { eaten: number; target: number };
-  fat: { eaten: number; target: number };
+  line: string;
+  breaks: number;
+  evenings: number;
 };
 
 export type TodayDTO = {
   date: string;
   dateLabel: string;
   greeting: string;
-  targets: Macros & { weightLb: number };
-  totals: Macros;
-  left: Macros;
-  meals: MealDTO[];
+  glucoseDay: DayGlucose | null;
+  move: { line: string; weekLine: string };
   suggestion: null | {
     dayId: string;
     name: string;

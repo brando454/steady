@@ -72,24 +72,15 @@ test("cached totals and a finished workout belong only to their civil day", () =
 test("widget totals reset at midnight and the timeline wakes then", () => {
   const snapshot = {
     date: "2026-10-26",
-    caloriesEaten: 450,
-    caloriesTarget: 3000,
-    caloriesLeft: 2550,
-    proteinEaten: 10,
-    proteinTarget: 190,
-    carbsEaten: 22,
-    carbsTarget: 330,
-    fatEaten: 15,
-    fatTarget: 85,
+    line: "Back and core · Hip mobility",
+    breaks: 1,
+    evenings: 0,
   };
   assert.deepEqual(widgetTotalsForDay(snapshot, "2026-10-27"), {
-    ...snapshot,
     date: "2026-10-27",
-    caloriesEaten: 0,
-    caloriesLeft: 3000,
-    proteinEaten: 0,
-    carbsEaten: 0,
-    fatEaten: 0,
+    line: "Move today",
+    breaks: 0,
+    evenings: 0,
   });
   assert.equal(widgetTotalsForDay(snapshot, "2026-10-26"), snapshot);
   const nearMidnight = wallTimeToUtc("2026-10-26", "23:50");

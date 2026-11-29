@@ -42,6 +42,8 @@ The signed-in app calls:
 
 `log_weight` takes `date`, `weightLb`, optional `unit` (`lb` only), and optional `note`. The same date replaces the weigh-in. `list_weights` takes `start` and `end` and returns `entries` plus `average`, `count`, `change`, and `hint` from the same 7-day average Steady shows. `edit_weight` and `delete_weight` take `id`.
 
+`get_mobility_plan` takes an optional `date` and returns the midday and evening menu from the saved catalog. `get_mobility_catalog` returns routines, moves, doses, the midday order, and the Sunday-through-Saturday evening schedule. `update_mobility_routine` takes `id` and can replace `moves` (order, sets, targetReps, durationSec, perSide, weightLb, restSec, maxSets). `set_mobility_schedule` takes `evening` (seven days, Sunday first, routine id or null) and `midday` (routine ids in order). `list_mobility` takes a date or a start and end. `log_mobility` takes `routine` and optional `date`, `note`, `quick`, and `moves`. `edit_mobility`, `delete_mobility`, and `restore_mobility` take `id`. `delete_mobility` hides a session for 30 days. `list_deleted_mobility` lists those. Audit rows use `target_kind` `mobility` and do not store move names or doses.
+
 Each token is limited to 60 MCP requests a minute. Rejected sign-ins are limited to 30 a minute per IP. Writes are audited with the action, target id, and client name. Workout names, set notes, and weight notes are not in the audit row.
 
 `STEADY_PUBLIC_URL` is optional and not a secret. Set it to the public origin when discovery should advertise that host. If it is unset, `ABBL_PUBLIC_URL` is used, then the request host.

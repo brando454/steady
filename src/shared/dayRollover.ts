@@ -32,29 +32,15 @@ export function cacheForCivilDay<T extends { date: string }>(cached: T | null | 
 
 export type WidgetDayTotals = {
   date: string;
-  caloriesEaten: number;
-  caloriesTarget: number;
-  caloriesLeft: number;
-  proteinEaten: number;
-  proteinTarget: number;
-  carbsEaten: number;
-  carbsTarget: number;
-  fatEaten: number;
-  fatTarget: number;
+  line: string;
+  breaks: number;
+  evenings: number;
 };
 
-/** A widget snapshot from another civil day shows an empty new day, keeping the targets. */
+/** A widget snapshot from another civil day does not keep yesterday's Move counts. */
 export function widgetTotalsForDay(snapshot: WidgetDayTotals, today: string): WidgetDayTotals {
   if (snapshot.date === today) return snapshot;
-  return {
-    ...snapshot,
-    date: today,
-    caloriesEaten: 0,
-    caloriesLeft: snapshot.caloriesTarget,
-    proteinEaten: 0,
-    carbsEaten: 0,
-    fatEaten: 0,
-  };
+  return { date: today, line: "Move today", breaks: 0, evenings: 0 };
 }
 
 /** Refresh at the earlier of the poll interval and the next civil midnight. */

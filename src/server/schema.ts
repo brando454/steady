@@ -1,5 +1,6 @@
 import { migrateAbbl } from "./abbl/schema";
 import { pool, tx } from "./db";
+import { seedMobilityPlan } from "./mobility/pg";
 import { migrateSupersets } from "./supersetMigrate";
 
 export const SCHEMA_SQL = `
@@ -218,6 +219,65 @@ CREATE TABLE IF NOT EXISTS steady_mcp_audit (
   client_name text,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS mobility_routines (
+  id text PRIMARY KEY,
+  title text NOT NULL,
+  kind text NOT NULL,
+  detail text NOT NULL,
+  sort_order integer NOT NULL,
+  in_midday boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS mobility_catalog_moves (
+  id text PRIMARY KEY,
+  routine_id text NOT NULL REFERENCES mobility_routines(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  kind text NOT NULL,
+  per_side boolean NOT NULL DEFAULT false,
+  sets integer NOT NULL,
+  target_reps numeric,
+  duration_sec integer,
+  weight_lb numeric,
+  rest_sec integer,
+  max_sets integer,
+  note text,
+  sort_order integer NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mobility_schedule (
+  weekday integer PRIMARY KEY,
+  routine_id text REFERENCES mobility_routines(id)
+);
+
+CREATE TABLE IF NOT EXISTS mobility_sessions (
+  id uuid PRIMARY KEY,
+  kind text NOT NULL,
+  routine text NOT NULL,
+  session_date date NOT NULL,
+  note text,
+  completed_at timestamptz,
+  source_kind text,
+  source_client text,
+  deleted_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE mobility_sessions ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS mobility_moves (
+  id uuid PRIMARY KEY,
+  session_id uuid NOT NULL REFERENCES mobility_sessions(id) ON DELETE CASCADE,
+  move_id text NOT NULL,
+  name text NOT NULL,
+  sort_order integer NOT NULL,
+  completed boolean NOT NULL DEFAULT false,
+  sets integer,
+  reps numeric,
+  duration_sec integer,
+  weight_lb numeric,
+  per_side boolean NOT NULL DEFAULT false
+);
 `;
 
 export async function migrate(): Promise<void> {
@@ -225,5 +285,6 @@ export async function migrate(): Promise<void> {
   await tx(async (client) => {
     await migrateSupersets(client);
     await migrateAbbl(client);
+    await seedMobilityPlan(client);
   });
 }

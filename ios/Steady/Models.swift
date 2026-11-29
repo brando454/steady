@@ -264,6 +264,50 @@ struct DayMarker: Codable, Hashable, Identifiable {
   var fat: Double?
 }
 
+struct MoveMenuItem: Codable, Hashable, Identifiable {
+  var routineId: String
+  var title: String
+  var detail: String
+  var state: String
+  var sessionId: String?
+  var id: String { routineId }
+}
+
+struct MoveDay: Codable, Hashable {
+  var date: String
+  var breaks: [MoveMenuItem]
+  var evening: [MoveMenuItem]
+  var weekLine: String
+  var moveLine: String
+  var swingSets: Int
+}
+
+struct CatalogMove: Codable, Hashable, Identifiable {
+  var id: String
+  var name: String
+  var kind: String
+  var perSide: Bool
+  var sets: Int
+  var targetReps: Double?
+  var durationSec: Int?
+  var weightLb: Double?
+  var restSec: Int?
+  var note: String?
+}
+
+struct MoveRoutine: Codable, Hashable, Identifiable {
+  var id: String
+  var title: String
+  var kind: String
+  var detail: String
+  var moves: [CatalogMove]
+}
+
+struct MoveCatalog: Codable, Hashable {
+  var routines: [MoveRoutine]
+  var switchSidesSec: Int
+}
+
 struct DayGlucose: Codable, Hashable {
   var unavailable: Bool
   var spanMinutes: Double
@@ -271,14 +315,21 @@ struct DayGlucose: Codable, Hashable {
   var markers: [DayMarker]
 }
 
+struct MoveSummary: Codable, Hashable {
+  var line: String
+  var weekLine: String
+}
+
 struct Today: Codable {
   var date: String
   var dateLabel: String
   var greeting: String
-  var targets: Targets
-  var totals: Macros
-  var left: Macros
-  var meals: [Meal]
+  var targets: Targets?
+  var totals: Macros?
+  var left: Macros?
+  var meals: [Meal]?
+  var glucoseDay: DayGlucose?
+  var move: MoveSummary?
   var suggestion: TodaySuggestion?
   var weekDone: Int
   var weekTotal: Int
@@ -508,6 +559,8 @@ struct LoginResponse: Codable {
   var ok: Bool
   var token: String
 }
+
+struct LoggedMoveSession: Codable { var id: String }
 
 struct OkResponse: Codable {
   var ok: Bool
