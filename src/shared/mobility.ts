@@ -16,17 +16,27 @@ export type CatalogMove = {
   weightLb: number | null;
   /** Rest between sets. Only swings use this. */
   restSec: number | null;
+  /** When set, `sets` is the starting count and this is the cap. Swings start at 3 and stop at 5. */
+  maxSets?: number | null;
   note: string | null;
 };
 
 export type RoutineId = "back_core" | "hips" | "swings" | "upper_back" | "evening_hips" | "evening_upper";
 
 export type Routine = {
-  id: RoutineId;
+  id: string;
   title: string;
   kind: "break" | "evening";
   detail: string;
   moves: CatalogMove[];
+};
+
+export type MobilityPlan = {
+  routines: Routine[];
+  /** Sunday through Saturday. Null means nothing is scheduled that evening. */
+  evening: Array<string | null>;
+  /** Midday break routine ids, in menu order. */
+  midday: string[];
 };
 
 const bell = 35;
@@ -62,7 +72,7 @@ export const ROUTINES: Routine[] = [
     kind: "break",
     detail: "Kettlebell swings, building from 3 × 10 to 5 × 10",
     moves: [
-      { id: "kb-swing", name: "Kettlebell swing", kind: "reps", perSide: false, sets: 3, targetReps: 10, durationSec: null, weightLb: bell, restSec: 60, note: "Hip hinge, not a squat." },
+      { id: "kb-swing", name: "Kettlebell swing", kind: "reps", perSide: false, sets: 3, targetReps: 10, durationSec: null, weightLb: bell, restSec: 60, maxSets: 5, note: "Hip hinge, not a squat." },
     ],
   },
   {
@@ -106,6 +116,14 @@ export const ROUTINES: Routine[] = [
 
 export const BREAK_ORDER: RoutineId[] = ["back_core", "hips", "swings", "upper_back"];
 
+export function defaultPlan(): MobilityPlan {
+  return {
+    routines: ROUTINES.map((routine) => ({ ...routine, moves: routine.moves.map((move) => ({ ...move })) })),
+    evening: [null, "evening_hips", "evening_upper", "evening_hips", "evening_upper", "evening_hips", null],
+    midday: [...BREAK_ORDER],
+  };
+}
+
 export const SWITCH_SIDES_SEC = 3;
 
 export function routineById(id: string): Routine | null {
@@ -141,7 +159,7 @@ export function isWorkday(iso: string): boolean {
 export type MenuState = "done" | "next" | "todo";
 
 export type MenuItem = {
-  routineId: RoutineId;
+  routineId: string;
   title: string;
   detail: string;
   state: MenuState;
@@ -192,11 +210,13 @@ export function breakItems(doneToday: Set<string>): MenuItem[] {
   );
 }
 
-/** Swings grow by one set after a session that finished every set at the target reps, up to 5. */
-export function nextSwingSets(lastSets: number | null, lastReps: number | null, targetReps = 10): number {
-  if (lastSets == null || lastReps == null) return 3;
-  if (lastReps >= targetReps && lastSets >= 3 && lastSets < 5) return lastSets + 1;
-  return Math.min(5, Math.max(3, lastSets));
+/** Swings grow by one set after a session that finished every set at the target reps, up to the cap. */
+export function nextSwingSets(lastSets: number | null, lastReps: number | null, targetReps = 10, start = 3, max = 5): number {
+  const floor = Math.max(1, start);
+  const cap = Math.max(floor, max);
+  if (lastSets == null || lastReps == null) return floor;
+  if (lastReps >= targetReps && lastSets >= floor && lastSets < cap) return lastSets + 1;
+  return Math.min(cap, Math.max(floor, lastSets));
 }
 
 export type SidePhase = "first" | "switch" | "second" | "done";

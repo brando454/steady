@@ -6,7 +6,7 @@ import { attachAbbl } from "./abbl/mount";
 import { PgAbblStore } from "./abbl/pg";
 import { attachSteadyPublic, attachSteadyTokens } from "./steady/mount";
 import { PgSteadyStore } from "./steady/pg-store";
-import { catalogWithSwingSets, deleteMobility, editMobility, listMobility, logMobility, mobilityDay } from "./mobility";
+import { appMobilityCatalog, deleteMobility, editMobility, listDeletedMobility, listMobility, logMobility, mobilityDay, mobilityRepo, restoreMobility, setMobilitySchedule, updateMobilityRoutine } from "./mobility";
 import {
   COOKIE,
   clearCookie,
@@ -100,7 +100,7 @@ export function createApp(passcode: string) {
     express.json({ limit })(req, res, next);
   });
   attachAbbl(app, { store: new PgAbblStore() });
-  const steady = { store: new PgSteadyStore(), passcode };
+  const steady = { store: new PgSteadyStore(), passcode, mobility: mobilityRepo };
   attachSteadyPublic(app, steady);
 
   app.get("/health", async (_req, res) => {
@@ -242,12 +242,13 @@ export function createApp(passcode: string) {
   app.get("/api/exercises/:id/history", asyncRoute(async (req, res) => res.json(await exerciseHistory(req.params.id))));
 
   app.get("/api/mobility", asyncRoute(async (req, res) => res.json(await mobilityDay(req.query.date))));
-  app.get("/api/mobility/catalog", asyncRoute(async (req, res) => {
-    const day = await mobilityDay(req.query.date);
-    res.json({ routines: catalogWithSwingSets(day.swingSets), switchSidesSec: 3 });
-  }));
+  app.get("/api/mobility/catalog", asyncRoute(async (_req, res) => res.json(await appMobilityCatalog())));
   app.get("/api/mobility/sessions", asyncRoute(async (req, res) => res.json(await listMobility(req.query.from, req.query.to))));
+  app.get("/api/mobility/deleted", asyncRoute(async (_req, res) => res.json(await listDeletedMobility())));
+  app.put("/api/mobility/schedule", asyncRoute(async (req, res) => res.json(await setMobilitySchedule(req.body ?? {}))));
+  app.put("/api/mobility/routines/:id", asyncRoute(async (req, res) => res.json(await updateMobilityRoutine(req.params.id, req.body ?? {}))));
   app.post("/api/mobility", asyncRoute(async (req, res) => res.status(201).json(await logMobility(req.body ?? {}))));
+  app.post("/api/mobility/:id/restore", asyncRoute(async (req, res) => res.json(await restoreMobility(req.params.id))));
   app.put("/api/mobility/:id", asyncRoute(async (req, res) => res.json(await editMobility(req.params.id, req.body ?? {}))));
   app.delete("/api/mobility/:id", asyncRoute(async (req, res) => {
     await deleteMobility(req.params.id);

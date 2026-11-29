@@ -3,6 +3,7 @@ import express, { Router, type Request, type Response } from "express";
 import { COOKIE, bearerToken, rateLimit, secretsMatch, verifySession } from "../auth";
 import { authorizationServerMetadata, escapeHtml, pkceEqual, pkceS256, protectedResourceMetadata, publicOrigin, redirectAllowed } from "../oauth-http";
 import { HttpError, cleanText, cookieValue } from "../util";
+import type { MobilityRepo } from "../mobility/repo";
 import { tokenHash, type OauthClient, type SteadyStore } from "./store";
 
 const ACCESS_SECONDS = 60 * 60;
@@ -13,6 +14,7 @@ const ORIGIN_ENV = ["STEADY_PUBLIC_URL", "ABBL_PUBLIC_URL"];
 export type SteadyDeps = {
   store: SteadyStore;
   passcode: string;
+  mobility: MobilityRepo;
   now?: () => Date;
 };
 
