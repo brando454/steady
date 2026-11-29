@@ -274,10 +274,12 @@ test("7-day average, weekly change, and the calorie hint", () => {
   ];
   assert.equal(averageChange(series, "2026-10-24"), 1);
   assert.equal(weightHint(0.5).tone, "steady");
-  assert.equal(weightHint(0.2).text, "Holding steady. Keep calories where they are.");
-  assert.match(weightHint(0.51).text, /150 kcal/);
+  assert.equal(weightHint(0.2).text, "About the same as the prior 7 days.");
+  assert.equal(weightHint(0.51).text, "Up 0.5 lb from the prior 7 days.");
+  assert.equal(weightHint(0.51, { average: 216.2, target: 214 }).text, "Up 0.5 lb from the prior 7 days. 2.2 lb above the goal.");
   assert.equal(weightHint(0.51).tone, "up");
   assert.equal(weightHint(-0.6).tone, "down");
+  assert.match(weightHint(-0.6, { average: 212, target: 214 }).text, /under the goal/);
   assert.equal(weightHint(null).tone, "wait");
 });
 

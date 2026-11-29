@@ -162,9 +162,79 @@ export type MenuItem = {
   routineId: string;
   title: string;
   detail: string;
+  summary: string;
   state: MenuState;
   sessionId: string | null;
 };
+
+export function routineTitle(id: string, title: string): string {
+  if (id === "back_core") return "Back & core";
+  return title;
+}
+
+export function formatHold(seconds: number): string {
+  if (seconds >= 60 && seconds % 60 === 0) {
+    const minutes = seconds / 60;
+    return minutes === 1 ? "1 min" : `${minutes} min`;
+  }
+  return `${seconds} sec`;
+}
+
+/** One dose line, such as "2 min per side" or "2 × 6 per side". */
+export function doseLine(move: CatalogMove): string {
+  if (move.note && /spots|breaths|steps|direction/i.test(move.note)) return move.note.replace(/\.$/, "");
+  const side = move.perSide ? " per side" : "";
+  const weight = move.weightLb ? ` · ${move.weightLb} lb` : "";
+  if (move.kind === "timed") {
+    if (move.durationSec == null) return `Hold${side}`;
+    return `${formatHold(move.durationSec)}${side}`;
+  }
+  if (move.targetReps == null) return move.perSide ? `Per side${weight}` : `Reps${weight}`;
+  const reps = Number.isInteger(move.targetReps) ? String(move.targetReps) : String(move.targetReps);
+  if (move.sets > 1) return `${move.sets} × ${reps}${side}${weight}`;
+  return `${reps}${side}${weight}`;
+}
+
+/** A coaching cue, when the catalog note says more than the dose. */
+export function cueLine(move: CatalogMove): string | null {
+  if (!move.note) return null;
+  const sentence = move.note.split(". ")[0].replace(/\.$/, "");
+  if (/hinge|counter|pried/i.test(sentence)) return sentence;
+  return null;
+}
+
+export function routineSeconds(routine: Routine): number {
+  let seconds = 0;
+  for (const move of routine.moves) {
+    if (move.kind === "timed") {
+      const hold = move.durationSec ?? 30;
+      seconds += hold * (move.perSide ? 2 : 1);
+      if (move.perSide) seconds += SWITCH_SIDES_SEC;
+    } else {
+      const sets = Math.max(1, move.sets);
+      seconds += sets * 45;
+      if (move.restSec) seconds += Math.max(0, sets - 1) * move.restSec;
+    }
+  }
+  return seconds;
+}
+
+export function routineMinutes(routine: Routine): number {
+  return Math.max(1, Math.round(routineSeconds(routine) / 60));
+}
+
+export function routineSummary(routine: Routine): string {
+  const minutes = routineMinutes(routine);
+  const count = routine.moves.length;
+  return `~${minutes} min · ${count} ${count === 1 ? "move" : "moves"}`;
+}
+
+/** Move names plus the estimated minutes, the line under a menu card. */
+export function routinePreview(routine: Routine): string {
+  const names = routine.moves.slice(0, 4).map((move) => move.name);
+  const extra = routine.moves.length > 4 ? ` +${routine.moves.length - 4}` : "";
+  return `${names.join(", ")}${extra} · ${routineMinutes(routine)} min`;
+}
 
 /** Next not-done item in menu order. One suggestion per block. */
 export function markSuggested(items: Omit<MenuItem, "state">[], done: Set<string>): MenuItem[] {
@@ -192,19 +262,19 @@ export function eveningItems(input: {
   if (scheduled) {
     const routine = routineById(scheduled);
     if (!routine) return [];
-    return markSuggested([{ routineId: scheduled, title: routine.title, detail: routine.detail, sessionId: null }], input.doneToday);
+    return markSuggested([{ routineId: scheduled, title: routineTitle(scheduled, routine.title), detail: routine.detail, summary: routineSummary(routine), sessionId: null }], input.doneToday);
   }
   if (!input.missed || input.doneToday.has(input.missed)) return [];
   const routine = routineById(input.missed);
   if (!routine) return [];
-  return markSuggested([{ routineId: input.missed, title: routine.title, detail: "From earlier this week", sessionId: null }], input.doneToday);
+  return markSuggested([{ routineId: input.missed, title: routineTitle(input.missed, routine.title), detail: "From earlier this week", summary: routineSummary(routine), sessionId: null }], input.doneToday);
 }
 
 export function breakItems(doneToday: Set<string>): MenuItem[] {
   return markSuggested(
     BREAK_ORDER.map((id) => {
       const routine = routineById(id)!;
-      return { routineId: id, title: routine.title, detail: routine.detail, sessionId: null };
+      return { routineId: id, title: routineTitle(id, routine.title), detail: routine.detail, summary: routineSummary(routine), sessionId: null };
     }),
     doneToday,
   );

@@ -210,6 +210,23 @@ export class PgMobility implements MobilityRepo {
     });
   }
 
+  async dayOverride(date: string): Promise<string | null> {
+    const found = await rows<{ routine: string }>(pool, "SELECT routine FROM mobility_day_overrides WHERE session_date = $1::date", [date]);
+    return found[0]?.routine ?? null;
+  }
+
+  async setDayOverride(date: string, routine: string | null): Promise<void> {
+    if (routine == null) {
+      await pool.query("DELETE FROM mobility_day_overrides WHERE session_date = $1::date", [date]);
+      return;
+    }
+    await pool.query(
+      `INSERT INTO mobility_day_overrides (session_date, routine) VALUES ($1::date, $2)
+       ON CONFLICT (session_date) DO UPDATE SET routine = EXCLUDED.routine`,
+      [date, routine],
+    );
+  }
+
   async saveSchedule(input: { evening?: Array<string | null>; midday?: string[] }): Promise<void> {
     await tx(async (client) => {
       if (input.evening) {

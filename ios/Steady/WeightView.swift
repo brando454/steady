@@ -7,9 +7,10 @@ struct WeightView: View {
 
   var body: some View {
     ScreenStack {
-      Text("Weight")
-        .font(.system(size: 20, weight: .semibold))
+      Text("Progress")
+        .font(.system(size: 22, weight: .semibold))
         .foregroundStyle(Theme.text)
+        .padding(.bottom, 4)
       BannerText(text: model.banner)
       if let data = model.weights {
         Card {

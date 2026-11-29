@@ -135,7 +135,7 @@ function ringImage(eaten, target, left, size) {
   const over = Number(left) < 0;
   const figure = grouped(left);
   const numberSize = figure.length >= 6 ? 20 : figure.length >= 5 ? 23 : 28;
-  const caption = over ? "kcal over" : "kcal left";
+  const caption = "";
   const numberH = numberSize + 2;
   const captionH = 14;
   const top = Math.round((size - numberH - captionH) / 2) + 2;
@@ -224,72 +224,6 @@ function renderMove(widget, data) {
   line.textColor = TEXT;
   line.lineLimit = 3;
   widget.addSpacer();
-  footnote(widget, data.updatedAt, false);
-  widget.addSpacer();
-}
-
-function renderMedium(widget, data) {
-  const bounds = widgetPoints("medium");
-  const innerW = bounds.width - PAD * 2;
-  const innerH = bounds.height - PAD * 2;
-  const footGap = 3;
-  const footLine = 13;
-  const ring = Math.min(108, innerH - footGap - footLine - 2);
-  const columnGap = 12;
-  const colW = Math.floor(innerW - ring - columnGap);
-  const tight = 6;
-  const groupH = 18 + tight + 6;
-  let between = 11;
-  if (groupH * 3 + between * 2 > innerH) {
-    between = Math.max(8, Math.floor((innerH - groupH * 3) / 2));
-  }
-
-  widget.addSpacer();
-  const row = widget.addStack();
-  row.layoutHorizontally();
-  row.centerAlignContent();
-  row.spacing = columnGap;
-  row.size = new Size(innerW, 0);
-
-  const left = row.addStack();
-  left.layoutVertically();
-  left.spacing = footGap;
-  left.size = new Size(ring, 0);
-  left.centerAlignContent();
-  const ringView = left.addImage(ringImage(data.calories.eaten, data.calories.target, data.calories.left, ring));
-  ringView.imageSize = new Size(ring, ring);
-  footnote(left, data.updatedAt, true);
-
-  const macros = row.addStack();
-  macros.layoutVertically();
-  macros.spacing = between;
-  macros.size = new Size(colW, 0);
-  macros.centerAlignContent();
-  macroGroup(macros, "Protein", data.protein.eaten, data.protein.target, colW, tight);
-  macroGroup(macros, "Carbs", data.carbs.eaten, data.carbs.target, colW, tight);
-  macroGroup(macros, "Fat", data.fat.eaten, data.fat.target, colW, tight);
-  widget.addSpacer();
-}
-
-function renderSmall(widget, data) {
-  const bounds = widgetPoints("small");
-  const innerW = Math.floor(bounds.width - PAD * 2);
-  const innerH = bounds.height - PAD * 2;
-  const over = Number(data.calories.left) < 0;
-  const numberSize = innerH >= 120 ? 34 : innerH >= 112 ? 28 : 26;
-  const gap = innerH >= 120 ? 6 : 4;
-  widget.addSpacer();
-  const figure = widget.addText(grouped(data.calories.left));
-  figure.font = Font.lightSystemFont(numberSize);
-  figure.textColor = TEXT;
-  figure.lineLimit = 1;
-  figure.minimumScaleFactor = 0.6;
-  const caption = widget.addText(over ? "kcal over" : "kcal left");
-  caption.font = Font.lightSystemFont(13);
-  caption.textColor = MUTED;
-  widget.addSpacer(gap);
-  macroGroup(widget, "Protein", data.protein.eaten, data.protein.target, innerW, 6);
-  widget.addSpacer(gap);
   footnote(widget, data.updatedAt, false);
   widget.addSpacer();
 }

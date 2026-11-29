@@ -134,13 +134,24 @@ struct MealGlucoseCard: View {
 
 struct DayGlucoseChart: View {
   var day: DayGlucose
+  var framed = true
   @State private var selected: String?
 
   var body: some View {
-    Card {
-      Text("Glucose")
-        .font(.system(size: 15, weight: .semibold))
-        .foregroundStyle(Theme.text)
+    if framed {
+      Card { graph }
+    } else {
+      graph
+    }
+  }
+
+  private var graph: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      if framed {
+        Text("Glucose")
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(Theme.text)
+      }
       if day.unavailable && day.points.isEmpty {
         Text("Glucose unavailable")
           .font(.system(size: 13))
@@ -176,11 +187,6 @@ struct DayGlucoseChart: View {
             Text(marker.name)
               .font(.system(size: 14, weight: .regular))
               .foregroundStyle(Theme.text)
-            if marker.kind == "meal" {
-              Text(macros(marker))
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.muted)
-            }
           }
         }
         if day.points.isEmpty {
@@ -240,16 +246,7 @@ struct DayGlucoseChart: View {
   }
 
   private func caption(_ marker: DayMarker) -> String {
-    if marker.kind == "workout" { return marker.name }
-    return "\(marker.name). \(macros(marker))"
-  }
-
-  private func macros(_ marker: DayMarker) -> String {
-    let calories = Int((marker.calories ?? 0).rounded())
-    let carbs = Format.qty(marker.carbs ?? 0)
-    let protein = Format.qty(marker.protein ?? 0)
-    let fat = Format.qty(marker.fat ?? 0)
-    return "\(calories) kcal · \(carbs) g carbs · \(protein) g protein · \(fat) g fat"
+    marker.name
   }
 }
 

@@ -250,6 +250,11 @@ CREATE TABLE IF NOT EXISTS mobility_schedule (
   routine_id text REFERENCES mobility_routines(id)
 );
 
+CREATE TABLE IF NOT EXISTS mobility_day_overrides (
+  session_date date PRIMARY KEY,
+  routine text NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS mobility_sessions (
   id uuid PRIMARY KEY,
   kind text NOT NULL,

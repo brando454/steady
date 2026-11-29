@@ -1,8 +1,8 @@
 # Steady
 
-Steady is a single-user phone app for logging workouts, meals, and body weight. It is an installable PWA. All times are America/Boise.
+Steady is a single-user phone app for logging workouts, mobility, and body weight. It is an installable PWA. All times are America/Boise. Nutrition lives in abbl.
 
-The lifting program is five full-body days, Monday through Friday. Targets start at 3,000 kcal, 190 g protein, 330 g carbs, and 85 g fat, and they can be changed in Settings. A return-to-training ramp shows a note for two weeks (about 70%, then about 85%). It does not change the weights for you.
+The lifting program is five full-body days, Monday through Friday. A return-to-training ramp shows a note for two weeks (about 70%, then about 85%). It does not change the weights for you. The weight screen compares the recent trend with the weight goal.
 
 Nothing in this repo is a secret. The repository may be public. Passcodes, API tokens, and third-party keys come from environment variables.
 

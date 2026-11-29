@@ -60,7 +60,7 @@ export function WeightScreen() {
 
   return (
     <>
-      <h1>Weight</h1>
+      <h1>Progress</h1>
       <Banner text={error} />
       {data && (
         <>

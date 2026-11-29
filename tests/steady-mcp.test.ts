@@ -379,8 +379,11 @@ test("Steady MCP reads and edits the mobility plan and logs", async () => {
     });
     assert.equal((scheduled.result.structuredContent?.midday as string[])[0], "swings");
     const saturday = await tool(base, token, "get_mobility_plan", { date: "2026-11-28" });
-    const saturdayMenu = saturday.result.structuredContent as { breaks: unknown[]; evening: Array<{ routineId: string; state: string }> };
-    assert.equal(saturdayMenu.breaks.length, 0);
+    const saturdayMenu = saturday.result.structuredContent as { breaks: Array<{ routineId: string; state: string }>; evening: Array<{ routineId: string; state: string }>; middayOptional: boolean };
+    assert.equal(saturdayMenu.middayOptional, true);
+    assert.equal(saturdayMenu.breaks.length, 4);
+    assert.equal(saturdayMenu.breaks[0].routineId, "swings");
+    assert.equal(saturdayMenu.breaks[0].state, "todo");
     assert.equal(saturdayMenu.evening[0].routineId, "evening_hips");
     const monday = await tool(base, token, "get_mobility_plan", { date: "2026-11-23" });
     assert.equal((monday.result.structuredContent as { breaks: Array<{ routineId: string; state: string }> }).breaks[0].routineId, "swings");

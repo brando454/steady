@@ -268,6 +268,7 @@ struct MoveMenuItem: Codable, Hashable, Identifiable {
   var routineId: String
   var title: String
   var detail: String
+  var summary: String?
   var state: String
   var sessionId: String?
   var id: String { routineId }
@@ -277,9 +278,16 @@ struct MoveDay: Codable, Hashable {
   var date: String
   var breaks: [MoveMenuItem]
   var evening: [MoveMenuItem]
+  var middayOptional: Bool?
   var weekLine: String
   var moveLine: String
   var swingSets: Int
+  var eveningAlternate: EveningChoice?
+}
+
+struct EveningChoice: Codable, Hashable {
+  var routineId: String
+  var title: String
 }
 
 struct CatalogMove: Codable, Hashable, Identifiable {

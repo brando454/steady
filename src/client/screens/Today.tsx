@@ -116,9 +116,21 @@ export function TodayScreen() {
         <CompletedToday suggestion={suggestion} onView={() => suggestion.sessionId && go(`/workout/session/${suggestion.sessionId}`)} />
       ) : suggestion ? (
         <section className="card">
+          <p className="kicker">Next workout</p>
           <h2>{suggestion.name}</h2>
           {suggestion.rampNote && <p className="quiet">{suggestion.rampNote}</p>}
-          <p className="quiet">{suggestion.summary}</p>
+          <ul className="lines">
+            {suggestion.lines.slice(0, 3).map((line) => {
+              const [name, result] = line.split(" · ");
+              return (
+                <li key={line}>
+                  <strong>{name}</strong>
+                  {result && <div className="quiet">{result}</div>}
+                </li>
+              );
+            })}
+          </ul>
+          {suggestion.lines.length > 3 && <p className="quiet">+{suggestion.lines.length - 3} more. {suggestion.summary}</p>}
           <button type="button" className="primary" disabled={busy} onClick={() => start(suggestion.dayId)}>
             {startLabel}
           </button>
@@ -132,14 +144,11 @@ export function TodayScreen() {
         </section>
       )}
 
-      <section className="card">
-        <h2>Move today</h2>
+      <button type="button" className="card meal-open" onClick={() => go("/move")}>
+        <p className="kicker">Move today</p>
         <p>{today.move.line}</p>
         <p className="quiet">{today.move.weekLine}</p>
-        <button type="button" className="secondary" onClick={() => go("/move")}>
-          Open Move
-        </button>
-      </section>
+      </button>
     </>
   );
 }

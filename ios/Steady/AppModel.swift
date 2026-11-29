@@ -12,9 +12,9 @@ enum AppTab: String, CaseIterable, Identifiable {
   var title: String {
     switch self {
     case .today: return "Today"
-    case .workout: return "Workout"
+    case .workout: return "Workouts"
     case .move: return "Move"
-    case .weight: return "Weight"
+    case .weight: return "Progress"
     }
   }
 }
@@ -175,8 +175,8 @@ final class AppModel: ObservableObject {
   func open(url: URL) {
     switch url.host?.lowercased() {
     case "food", "move": tab = .move
-    case "workout": tab = .workout
-    case "weight": tab = .weight
+    case "workout", "workouts": tab = .workout
+    case "weight", "progress": tab = .weight
     default: tab = .today
     }
   }
@@ -360,13 +360,39 @@ final class AppModel: ObservableObject {
     }
   }
 
-  func logMove(routine: String, quick: Bool, moves: [[String: AnyEncodable]]) async -> Bool {
+  func swapEvening(_ routine: String) async {
+    do {
+      moveDay = try await api.swapEvening(routine)
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  func logMove(routine: String, quick: Bool, moves: [[String: AnyEncodable]], note: String? = nil) async -> String? {
     var body: [String: AnyEncodable] = ["routine": AnyEncodable(routine), "quick": AnyEncodable(quick)]
+    if let note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      body["note"] = AnyEncodable(note.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
     if !moves.isEmpty { body["moves"] = AnyEncodable(moves) }
     do {
-      let _: LoggedMoveSession = try await api.logMove(body)
+      let saved = try await api.logMove(body)
       await loadMove()
       await refreshToday()
+      return saved.id
+    } catch {
+      banner = error.localizedDescription
+      return nil
+    }
+  }
+
+  func editMove(id: String, moves: [[String: AnyEncodable]], note: String?) async -> Bool {
+    var body: [String: AnyEncodable] = ["moves": AnyEncodable(moves)]
+    if let note {
+      body["note"] = AnyEncodable(note.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    do {
+      let _: LoggedMoveSession = try await api.editMove(id, body: body)
+      await loadMove()
       return true
     } catch {
       banner = error.localizedDescription
@@ -1521,9 +1547,7 @@ final class AppModel: ObservableObject {
     guard refetch, unlocked else { return }
     await refreshToday()
     await refreshWeek()
-    if foodFollowsToday {
-      await loadFood(date: day)
-    }
+    await loadMove()
   }
 
   private func relogin() async -> Bool {

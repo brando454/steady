@@ -15,12 +15,30 @@ struct TodayView: View {
         QuietButton(title: "Settings") { showSettings = true }
       }
       Text(model.today?.greeting ?? "Today")
-        .font(.system(size: 20, weight: .semibold))
+        .font(.system(size: 22, weight: .semibold))
         .foregroundStyle(Theme.text)
+        .padding(.bottom, 4)
       BannerText(text: model.banner)
       if let today = model.today {
-        if let glucose = today.glucoseDay {
-          DayGlucoseChart(day: glucose)
+        Card {
+          HStack(alignment: .firstTextBaseline) {
+            Text("GLUCOSE TODAY")
+              .font(.system(size: 12, weight: .semibold))
+              .tracking(0.8)
+              .foregroundStyle(Theme.muted)
+            Spacer()
+            if let reading = model.glucose, reading.shows, let mgdl = reading.mgdl {
+              Text("\(Int(mgdl.rounded())) mg/dL")
+                .font(.system(size: 15, weight: .semibold))
+            }
+          }
+          if let glucose = today.glucoseDay, !glucose.points.isEmpty {
+            DayGlucoseChart(day: glucose, framed: false)
+          } else {
+            Text("Glucose unavailable")
+              .font(.system(size: 15))
+              .foregroundStyle(Theme.muted)
+          }
         }
         if let suggestion = today.suggestion {
           if suggestion.completedToday {
@@ -29,11 +47,15 @@ struct TodayView: View {
             }
           } else {
             Card {
-              Text(suggestion.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+              Text("NEXT WORKOUT")
+                .font(.system(size: 12, weight: .semibold))
+                .tracking(0.8)
+                .foregroundStyle(Theme.muted)
+              Text(suggestion.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
               if let note = suggestion.rampNote, !note.isEmpty {
-                Text(note).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text(note).font(.system(size: 14)).foregroundStyle(Theme.muted)
               }
-              Text(suggestion.summary).font(.system(size: 13)).foregroundStyle(Theme.muted)
+              PreviewLines(lines: suggestion.lines, extra: suggestion.summary)
               PrimaryButton(title: startLabel(suggestion), enabled: !model.busy) {
                 model.startDay(suggestion.dayId)
               }
@@ -49,10 +71,21 @@ struct TodayView: View {
           model.tab = .move
         } label: {
           Card {
-            Text("Move today").font(.system(size: 15, weight: .semibold))
-            Text(today.move?.line ?? "Open Move").font(.system(size: 15))
-            if let week = today.move?.weekLine {
-              Text(week).font(.system(size: 13)).foregroundStyle(Theme.muted)
+            HStack(alignment: .center, spacing: 12) {
+              VStack(alignment: .leading, spacing: 6) {
+                Text("MOVE TODAY")
+                  .font(.system(size: 12, weight: .semibold))
+                  .tracking(0.8)
+                  .foregroundStyle(Theme.muted)
+                Text(today.move?.line ?? "Open Move").font(.system(size: 16))
+                if let week = today.move?.weekLine {
+                  Text(week).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                }
+              }
+              Spacer(minLength: 8)
+              Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.muted)
             }
           }
         }
@@ -67,6 +100,33 @@ struct TodayView: View {
   private func startLabel(_ suggestion: TodaySuggestion) -> String {
     if suggestion.status == "in_progress" { return "Resume workout" }
     return "Start workout"
+  }
+}
+
+private struct PreviewLines: View {
+  var lines: [String]
+  var extra: String
+
+  var body: some View {
+    let shown = Array(lines.prefix(3))
+    VStack(alignment: .leading, spacing: 0) {
+      ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
+        let parts = line.split(separator: "·", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+        HStack(alignment: .firstTextBaseline) {
+          Text(parts.first ?? line).font(.system(size: 15))
+          Spacer(minLength: 8)
+          if parts.count > 1 {
+            Text(parts[1]).font(.system(size: 14)).foregroundStyle(Theme.muted)
+          }
+        }
+        .padding(.vertical, 8)
+      }
+      if lines.count > shown.count {
+        Text("+\(lines.count - shown.count) more. \(extra)")
+          .font(.system(size: 14))
+          .foregroundStyle(Theme.muted)
+      }
+    }
   }
 }
 

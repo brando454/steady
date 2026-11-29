@@ -129,7 +129,10 @@ export function averageChange(entries: WeighIn[], asOf: string): number | null {
   return now.average - previous.average;
 }
 
-export function weightHint(change: number | null): { tone: "steady" | "up" | "down" | "wait"; text: string } {
+export function weightHint(
+  change: number | null,
+  goal?: { average: number | null; target: number | null },
+): { tone: "steady" | "up" | "down" | "wait"; text: string } {
   if (change == null) {
     return {
       tone: "wait",
@@ -137,19 +140,23 @@ export function weightHint(change: number | null): { tone: "steady" | "up" | "do
     };
   }
   const shown = Math.abs(change).toFixed(1);
-  if (change > 0.5) {
-    return {
-      tone: "up",
-      text: `The average is up ${shown} lb this week. Consider dropping 150 kcal.`,
-    };
+  const trend =
+    change > 0.5
+      ? `Up ${shown} lb from the prior 7 days.`
+      : change < -0.5
+        ? `Down ${shown} lb from the prior 7 days.`
+        : "About the same as the prior 7 days.";
+  const average = goal?.average;
+  const target = goal?.target;
+  let versus = "";
+  if (average != null && target != null) {
+    const gap = average - target;
+    if (Math.abs(gap) < 0.5) versus = " Right on the goal.";
+    else if (gap > 0) versus = ` ${Math.abs(gap).toFixed(1)} lb above the goal.`;
+    else versus = ` ${Math.abs(gap).toFixed(1)} lb under the goal.`;
   }
-  if (change < -0.5) {
-    return {
-      tone: "down",
-      text: `The average is down ${shown} lb this week. Keeping calories is reasonable while you hold weight.`,
-    };
-  }
-  return { tone: "steady", text: "Holding steady. Keep calories where they are." };
+  const tone = change > 0.5 ? "up" : change < -0.5 ? "down" : "steady";
+  return { tone, text: `${trend}${versus}` };
 }
 
 export function round1(value: number): number {

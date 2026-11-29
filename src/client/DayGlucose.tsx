@@ -1,15 +1,9 @@
 import { useState } from "react";
-import { formatInt, formatQty } from "./api";
 import { SPARK_GAP_MINUTES, sparklinePaths } from "../shared/workoutGlucose";
 import type { DayGlucose, DayMarker } from "../shared/mealGlucose";
 
 function caption(marker: DayMarker): string {
-  if (marker.kind === "workout") return marker.name;
-  const calories = marker.calories ?? 0;
-  const carbs = marker.carbs ?? 0;
-  const protein = marker.protein ?? 0;
-  const fat = marker.fat ?? 0;
-  return `${marker.name}. ${formatInt(calories)} kcal, ${formatQty(carbs)} g carbs, ${formatQty(protein)} g protein, ${formatQty(fat)} g fat`;
+  return marker.name;
 }
 
 export function DayGlucoseChart({ day }: { day: DayGlucose }) {
@@ -72,12 +66,6 @@ export function DayGlucoseChart({ day }: { day: DayGlucose }) {
       {selected && (
         <div className="day-caption">
           <span className="meal-name">{selected.name}</span>
-          {selected.kind === "meal" && (
-            <span className="quiet">
-              {formatInt(selected.calories ?? 0)} kcal · {formatQty(selected.carbs ?? 0)} g carbs · {formatQty(selected.protein ?? 0)} g protein ·{" "}
-              {formatQty(selected.fat ?? 0)} g fat
-            </span>
-          )}
         </div>
       )}
       {day.points.length === 0 && <p className="quiet">No readings yet</p>}

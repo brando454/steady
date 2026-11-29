@@ -58,8 +58,18 @@ export function WeekScreen({ dayId }: { dayId?: string }) {
           <p>That day isn&apos;t in this week.</p>
         ) : (
           <>
-            <p className="quiet">{day.suggested ? "Up next" : day.status === "done" ? `Done ${day.doneWeekday ?? ""}`.trim() : "This week"}</p>
-            <h1>{day.name}</h1>
+            <div className="title-row">
+              <h1>{day.name}</h1>
+              <span className={day.suggested ? "chip next" : "chip"}>
+                {day.status === "done"
+                  ? `Done ${day.doneWeekday ?? ""}`.trim()
+                  : day.status === "in_progress"
+                    ? "In progress"
+                    : day.suggested
+                      ? "Up next"
+                      : "Ready"}
+              </span>
+            </div>
             <p className="quiet">{day.summary}</p>
             {week.rampNote && <p className="ramp">{week.rampNote}</p>}
             <section className="card plan">
@@ -86,12 +96,10 @@ export function WeekScreen({ dayId }: { dayId?: string }) {
 
   return (
     <>
-      <div className="top title-row">
-        <h1>This week</h1>
-        <span>
-          {week.doneCount} of {week.total} done
-        </span>
-      </div>
+      <h1>This week</h1>
+      <p className="quiet">
+        {week.rangeLabel.replace(" – ", "–")} · {week.doneCount} of {week.total} done
+      </p>
       <Banner text={error} />
       <div className="progress" aria-hidden="true">
         {week.days.map((item) => (
@@ -122,7 +130,12 @@ export function WeekScreen({ dayId }: { dayId?: string }) {
             >
               <span>
                 <strong>{item.name}</strong>
-                <small className="quiet">{item.summary}</small>
+                {item.exercises.slice(0, 3).map((exercise) => (
+                  <small key={exercise.name} className="quiet">
+                    {exercise.name} · {exercise.detail}
+                  </small>
+                ))}
+                {item.exercises.length > 3 && <small className="quiet">+{item.exercises.length - 3} more</small>}
               </span>
               <span className="status">{status}</span>
             </button>
