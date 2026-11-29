@@ -7,7 +7,7 @@ struct WeightView: View {
 
   var body: some View {
     ScreenStack {
-      Text("Weight")
+      Text("Progress")
         .font(.system(size: 22, weight: .semibold))
         .foregroundStyle(Theme.text)
         .padding(.bottom, 4)

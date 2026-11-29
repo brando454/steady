@@ -87,6 +87,9 @@ final class APIClient {
   func moveDay() async throws -> MoveDay { try await send("GET", "/api/mobility") }
   func moveCatalog() async throws -> MoveCatalog { try await send("GET", "/api/mobility/catalog") }
   func logMove(_ body: [String: AnyEncodable]) async throws -> LoggedMoveSession { try await send("POST", "/api/mobility", body: body) }
+  func editMove(_ id: String, body: [String: AnyEncodable]) async throws -> LoggedMoveSession {
+    try await send("PUT", "/api/mobility/\(enc(id))", body: body)
+  }
   func swapEvening(_ routine: String) async throws -> MoveDay {
     try await send("POST", "/api/mobility/evening", body: ["routine": AnyEncodable(routine)])
   }

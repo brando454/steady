@@ -150,9 +150,9 @@ export function App() {
 
   const tabs: { id: Tab; href: string; label: string }[] = [
     { id: "today", href: "/", label: "Today" },
-    { id: "workout", href: "/workout", label: "Workout" },
+    { id: "workout", href: "/workout", label: "Workouts" },
     { id: "move", href: "/move", label: "Move" },
-    { id: "weight", href: "/weight", label: "Weight" },
+    { id: "weight", href: "/weight", label: "Progress" },
   ];
 
   return (

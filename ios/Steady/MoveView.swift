@@ -206,7 +206,8 @@ struct MoveOverviewView: View {
   }
 }
 
-private struct LoggedMove {
+private struct LoggedMove: Identifiable {
+  var id = UUID()
   var moveId: String
   var name: String
   var sets: Int?
@@ -233,6 +234,8 @@ struct MoveSessionView: View {
   @State private var running = false
   @State private var note = ""
   @State private var addingNote = false
+  @State private var savedId: String?
+  @State private var editing: UUID?
 
   private var move: CatalogMove? { routine.moves.indices.contains(index) ? routine.moves[index] : nil }
 
@@ -345,6 +348,41 @@ struct MoveSessionView: View {
             .font(.system(size: 15))
             .foregroundStyle(Theme.muted)
         }
+        Card {
+          ForEach(logged) { entry in
+            VStack(alignment: .leading, spacing: 8) {
+              HStack(alignment: .firstTextBaseline) {
+                Text(entry.name).font(.system(size: 16))
+                Spacer(minLength: 8)
+                Text(resultLine(entry))
+                  .font(.system(size: 14))
+                  .foregroundStyle(Theme.muted)
+                Button(editing == entry.id ? "Done" : "Edit") {
+                  if editing == entry.id {
+                    editing = nil
+                    Task { await persistEdits() }
+                  } else {
+                    editing = entry.id
+                  }
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+              }
+              if editing == entry.id {
+                if entry.durationSec != nil {
+                  TextField("Seconds", text: durationBinding(entry.id))
+                    .keyboardType(.numberPad)
+                    .font(.system(size: 17))
+                } else {
+                  TextField(entry.perSide ? "Reps per side" : "Reps", text: repsBinding(entry.id))
+                    .keyboardType(.numberPad)
+                    .font(.system(size: 17))
+                }
+              }
+            }
+            .padding(.vertical, 6)
+          }
+        }
         if addingNote {
           TextField("Note", text: $note, axis: .vertical)
             .font(.system(size: 16))
@@ -353,7 +391,14 @@ struct MoveSessionView: View {
             .font(.system(size: 16, weight: .semibold))
             .foregroundStyle(Theme.accent)
         }
-        PrimaryButton(title: "Save", enabled: !logged.isEmpty) { Task { await finish() } }
+        PrimaryButton(title: savedId == nil ? "Save" : "Save changes", enabled: !logged.isEmpty) {
+          Task { await finish() }
+        }
+        if savedId != nil {
+          Button("Done") { onFinished() }
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(Theme.accent)
+        }
       }
     }
     .onAppear { arm(routine.moves.first) }
@@ -472,7 +517,22 @@ struct MoveSessionView: View {
 
   private func finish() async {
     guard !logged.isEmpty else { return }
-    let moves: [[String: AnyEncodable]] = logged.map { move in
+    if let savedId {
+      _ = await model.editMove(id: savedId, moves: movePayload(), note: note)
+      return
+    }
+    if let id = await model.logMove(routine: routine.id, quick: false, moves: movePayload(), note: note) {
+      savedId = id
+    }
+  }
+
+  private func persistEdits() async {
+    guard let savedId else { return }
+    _ = await model.editMove(id: savedId, moves: movePayload(), note: note)
+  }
+
+  private func movePayload() -> [[String: AnyEncodable]] {
+    logged.map { move in
       [
         "moveId": AnyEncodable(move.moveId),
         "name": AnyEncodable(move.name),
@@ -484,10 +544,44 @@ struct MoveSessionView: View {
         "perSide": AnyEncodable(move.perSide),
       ]
     }
-    if await model.logMove(routine: routine.id, quick: false, moves: moves, note: note) {
-      onFinished()
-    }
   }
+
+  private func repsBinding(_ id: UUID) -> Binding<String> {
+    Binding(
+      get: {
+        guard let entry = logged.first(where: { $0.id == id }), let reps = entry.reps else { return "" }
+        return reps.rounded() == reps ? String(Int(reps)) : String(reps)
+      },
+      set: { newValue in
+        guard let index = logged.firstIndex(where: { $0.id == id }) else { return }
+        logged[index].reps = Double(newValue)
+      }
+    )
+  }
+
+  private func durationBinding(_ id: UUID) -> Binding<String> {
+    Binding(
+      get: {
+        guard let entry = logged.first(where: { $0.id == id }), let seconds = entry.durationSec else { return "" }
+        return String(seconds)
+      },
+      set: { newValue in
+        guard let index = logged.firstIndex(where: { $0.id == id }) else { return }
+        logged[index].durationSec = Int(newValue)
+      }
+    )
+  }
+}
+
+private func resultLine(_ move: LoggedMove) -> String {
+  if let seconds = move.durationSec {
+    return "\(holdLabel(seconds))\(move.perSide ? " per side" : "")"
+  }
+  guard let reps = move.reps else { return move.perSide ? "Per side" : "Done" }
+  let shown = reps.rounded() == reps ? String(Int(reps)) : String(reps)
+  let sets = (move.sets ?? 1) > 1 ? "\(move.sets ?? 1) × " : ""
+  let weight = move.weightLb.map { " · \(Int($0)) lb" } ?? ""
+  return "\(sets)\(shown)\(move.perSide ? " per side" : "")\(weight)"
 }
 
 private struct CountRing: View {

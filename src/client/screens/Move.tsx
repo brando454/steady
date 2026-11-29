@@ -215,6 +215,8 @@ function Walkthrough({ routine }: { routine: Routine }) {
   const [rest, setRest] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [finished, setFinished] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!running && rest <= 0) return;
@@ -278,13 +280,25 @@ function Walkthrough({ routine }: { routine: Routine }) {
 
   async function save() {
     if (logged.length === 0) return;
+    const body = JSON.stringify({ routine: routine.id, moves: logged, note: note.trim() || undefined });
     try {
-      await api("/api/mobility", { method: "POST", body: JSON.stringify({ routine: routine.id, moves: logged, note: note.trim() || undefined }) });
-      window.history.pushState({}, "", "/move");
-      window.dispatchEvent(new PopStateEvent("popstate"));
+      if (sessionId) {
+        await api(`/api/mobility/${sessionId}`, { method: "PUT", body: JSON.stringify({ moves: logged, note: note.trim() }) });
+      } else {
+        const saved = await api<{ id: string }>("/api/mobility", { method: "POST", body });
+        setSessionId(saved.id);
+      }
     } catch (err) {
       setError(messageOf(err));
     }
+  }
+
+  function resultOf(entry: LoggedMove): string {
+    if (entry.durationSec != null) return `${entry.durationSec}s${entry.perSide ? " per side" : ""}`;
+    if (entry.reps == null) return entry.perSide ? "Per side" : "Done";
+    const sets = (entry.sets ?? 1) > 1 ? `${entry.sets} × ` : "";
+    const weight = entry.weightLb ? ` · ${entry.weightLb} lb` : "";
+    return `${sets}${entry.reps}${entry.perSide ? " per side" : ""}${weight}`;
   }
 
   if (finished) {
@@ -298,6 +312,51 @@ function Walkthrough({ routine }: { routine: Routine }) {
             {Math.round(reading.mgdl)} mg/dL {reading.arrow ?? ""} {reading.label ?? ""}
           </p>
         )}
+        <section className="card">
+          {logged.map((entry, entryIndex) => (
+            <div key={`${entry.moveId}-${entryIndex}`}>
+              <div className="title-row">
+                <span>{entry.name}</span>
+                <span className="quiet">{resultOf(entry)}</span>
+                <button
+                  type="button"
+                  className="linkish"
+                  onClick={() => {
+                    const closing = editingId === `${entryIndex}`;
+                    setEditingId(closing ? null : `${entryIndex}`);
+                    if (closing && sessionId) void save();
+                  }}
+                >
+                  {editingId === `${entryIndex}` ? "Done" : "Edit"}
+                </button>
+              </div>
+              {editingId === `${entryIndex}` &&
+                (entry.durationSec != null ? (
+                  <label className="field">
+                    <span>Seconds</span>
+                    <input
+                      inputMode="numeric"
+                      value={String(entry.durationSec)}
+                      onChange={(event) =>
+                        setLogged((rows) => rows.map((row, index) => (index === entryIndex ? { ...row, durationSec: Number(event.target.value) || 0 } : row)))
+                      }
+                    />
+                  </label>
+                ) : (
+                  <label className="field">
+                    <span>{entry.perSide ? "Reps per side" : "Reps"}</span>
+                    <input
+                      inputMode="numeric"
+                      value={entry.reps == null ? "" : String(entry.reps)}
+                      onChange={(event) =>
+                        setLogged((rows) => rows.map((row, index) => (index === entryIndex ? { ...row, reps: Number(event.target.value) } : row)))
+                      }
+                    />
+                  </label>
+                ))}
+            </div>
+          ))}
+        </section>
         {addingNote ? (
           <label className="field">
             <span>Note</span>
@@ -309,8 +368,20 @@ function Walkthrough({ routine }: { routine: Routine }) {
           </button>
         )}
         <button type="button" className="primary" disabled={logged.length === 0} onClick={() => void save()}>
-          Save
+          {sessionId ? "Save changes" : "Save"}
         </button>
+        {sessionId && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              window.history.pushState({}, "", "/move");
+              window.dispatchEvent(new PopStateEvent("popstate"));
+            }}
+          >
+            Done
+          </button>
+        )}
         <Banner text={error} />
       </>
     );
