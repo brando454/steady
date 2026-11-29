@@ -1827,7 +1827,7 @@ export async function getWeights(): Promise<WeightDTO> {
     average: average ? round1(average.average) : null,
     count: average?.count ?? 0,
     change: change == null ? null : round1(change),
-    hint: weightHint(change),
+    hint: weightHint(change, { average: average ? average.average : null, target: settings.weightLb }),
     today: entries.find((entry) => entry.date === today)?.weightLb ?? null,
     points,
   };

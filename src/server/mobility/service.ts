@@ -1,6 +1,7 @@
 import {
   isWorkday,
   nextSwingSets,
+  routinePreview,
   routineSummary,
   routineTitle,
   SWITCH_SIDES_SEC,
@@ -99,7 +100,7 @@ export async function day(repo: MobilityRepo, dateInput?: unknown): Promise<DayV
     .map((routine) => ({
       routineId: routine.id,
       title: routineTitle(routine.id, routine.title),
-      detail: routine.detail,
+      detail: routinePreview(routine),
       summary: routineSummary(routine),
       sessionId: done.get(routine.id) ?? null,
     }));
@@ -115,7 +116,7 @@ export async function day(repo: MobilityRepo, dateInput?: unknown): Promise<DayV
         [{
           routineId: eveningRoutine.id,
           title: routineTitle(eveningRoutine.id, eveningRoutine.title),
-          detail: scheduled ? eveningRoutine.detail : "From earlier this week",
+          detail: scheduled ? routinePreview(eveningRoutine) : `From earlier this week · ${routinePreview(eveningRoutine)}`,
           summary: routineSummary(eveningRoutine),
           sessionId: null,
         }],

@@ -219,10 +219,21 @@ export function routineSeconds(routine: Routine): number {
   return seconds;
 }
 
+export function routineMinutes(routine: Routine): number {
+  return Math.max(1, Math.round(routineSeconds(routine) / 60));
+}
+
 export function routineSummary(routine: Routine): string {
-  const minutes = Math.max(1, Math.round(routineSeconds(routine) / 60));
+  const minutes = routineMinutes(routine);
   const count = routine.moves.length;
   return `~${minutes} min · ${count} ${count === 1 ? "move" : "moves"}`;
+}
+
+/** Move names plus the estimated minutes, the line under a menu card. */
+export function routinePreview(routine: Routine): string {
+  const names = routine.moves.slice(0, 4).map((move) => move.name);
+  const extra = routine.moves.length > 4 ? ` +${routine.moves.length - 4}` : "";
+  return `${names.join(", ")}${extra} · ${routineMinutes(routine)} min`;
 }
 
 /** Next not-done item in menu order. One suggestion per block. */

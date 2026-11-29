@@ -22,9 +22,20 @@ struct WorkoutView: View {
             NavigationLink(value: WorkoutRoute.day(day.id)) {
               Card {
                 HStack(alignment: .center, spacing: 12) {
-                  VStack(alignment: .leading, spacing: 6) {
+                  VStack(alignment: .leading, spacing: 8) {
                     Text(day.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text(day.summary).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                    ForEach(Array(day.exercises.prefix(3).enumerated()), id: \.offset) { _, exercise in
+                      HStack(alignment: .firstTextBaseline) {
+                        Text(exercise.name).font(.system(size: 14)).foregroundStyle(Theme.text)
+                        Spacer(minLength: 8)
+                        Text(exercise.detail).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                      }
+                    }
+                    if day.exercises.count > 3 {
+                      Text("+\(day.exercises.count - 3) more")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.muted)
+                    }
                   }
                   Spacer(minLength: 8)
                   statusChip(day)

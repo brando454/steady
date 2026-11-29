@@ -55,12 +55,13 @@ struct MoveView: View {
 
   private func block(_ title: String, items: [MoveMenuItem], optional: Bool, empty: String) -> some View {
     Card {
-      Text(title).font(.system(size: 17, weight: .semibold))
-      if optional {
-        Text("Nothing scheduled. A break is here if you want one.")
-          .font(.system(size: 15))
-          .foregroundStyle(Theme.muted)
-      }
+      Text(title.uppercased())
+        .font(.system(size: 12, weight: .semibold))
+        .tracking(0.8)
+        .foregroundStyle(Theme.muted)
+      Text(optional ? "Nothing scheduled. A break is here if you want one." : (title == "Midday" ? "2–3 breaks of about 5 min" : "10–15 min at home"))
+        .font(.system(size: 14))
+        .foregroundStyle(Theme.muted)
       if items.isEmpty && !optional {
         Text(empty).font(.system(size: 15)).foregroundStyle(Theme.muted)
       }
@@ -69,10 +70,30 @@ struct MoveView: View {
           Task { await open(item.routineId) }
         } label: {
           HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-              Text(item.title).font(.system(size: 17)).foregroundStyle(Theme.text)
-              Text(rowSubtitle(item))
-                .font(.system(size: 14))
+            Circle()
+              .stroke(item.state == "next" ? Theme.accent : Theme.line, lineWidth: 1.5)
+              .background(Circle().fill(item.state == "done" ? Theme.ok : Color.clear))
+              .frame(width: 22, height: 22)
+              .overlay {
+                if item.state == "done" {
+                  Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.card)
+                }
+              }
+            VStack(alignment: .leading, spacing: 4) {
+              HStack(spacing: 8) {
+                Text(item.title)
+                  .font(.system(size: 16, weight: .medium))
+                  .foregroundStyle(item.state == "done" ? Theme.muted : Theme.text)
+                if item.state == "next" {
+                  Text("Suggested")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                }
+              }
+              Text(item.detail)
+                .font(.system(size: 13))
                 .foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 8)
@@ -87,13 +108,6 @@ struct MoveView: View {
         .buttonStyle(.plain)
       }
     }
-  }
-
-  private func rowSubtitle(_ item: MoveMenuItem) -> String {
-    let summary = item.summary ?? ""
-    if item.state == "next" { return summary.isEmpty ? "Suggested" : "Suggested · \(summary)" }
-    if item.state == "done" { return summary.isEmpty ? "Done" : "Done · \(summary)" }
-    return summary.isEmpty ? item.detail : summary
   }
 
   private func open(_ id: String) async {

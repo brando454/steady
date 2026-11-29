@@ -114,20 +114,16 @@ function Block({ title, items, optional, empty }: { title: string; items: MenuIt
       {items.map((item) => (
         <a key={item.routineId} className="meal-row" href={`/move/${item.routineId}`}>
           <span>
-            <span className="meal-name">{item.title}</span>
-            <small className="quiet">{subtitle(item)}</small>
+            <span className="meal-name">
+              {item.title}
+              {item.state === "next" ? " · Suggested" : item.state === "done" ? " · Done" : ""}
+            </span>
+            <small className="quiet">{item.detail}</small>
           </span>
         </a>
       ))}
     </section>
   );
-}
-
-function subtitle(item: MenuItem): string {
-  const summary = item.summary ?? "";
-  if (item.state === "next") return summary ? `Suggested · ${summary}` : "Suggested";
-  if (item.state === "done") return summary ? `Done · ${summary}` : "Done";
-  return summary || item.detail;
 }
 
 function RoutineScreen({ routineId }: { routineId: string }) {

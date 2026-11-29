@@ -130,7 +130,12 @@ export function WeekScreen({ dayId }: { dayId?: string }) {
             >
               <span>
                 <strong>{item.name}</strong>
-                <small className="quiet">{item.summary}</small>
+                {item.exercises.slice(0, 3).map((exercise) => (
+                  <small key={exercise.name} className="quiet">
+                    {exercise.name} · {exercise.detail}
+                  </small>
+                ))}
+                {item.exercises.length > 3 && <small className="quiet">+{item.exercises.length - 3} more</small>}
               </span>
               <span className="status">{status}</span>
             </button>
