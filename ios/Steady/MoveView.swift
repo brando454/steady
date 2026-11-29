@@ -4,23 +4,34 @@ import UIKit
 struct MoveView: View {
   @EnvironmentObject private var model: AppModel
   @State private var routine: MoveRoutine?
+  @State private var showQuick = false
 
   var body: some View {
     ScreenStack {
       Text("Move")
-        .font(.system(size: 20, weight: .semibold))
+        .font(.system(size: 22, weight: .semibold))
+        .padding(.bottom, 4)
       if let day = model.moveDay {
-        Text(day.weekLine).font(.system(size: 13)).foregroundStyle(Theme.muted)
-        block("Midday", items: day.breaks, empty: "No break scheduled today.")
-        block("Evening", items: day.evening, empty: "Nothing scheduled. Log one if you did it.")
-        Card {
-          Text("Already did a break").font(.system(size: 15, weight: .semibold))
-          ForEach(["back_core", "hips", "swings", "upper_back"], id: \.self) { id in
-            QuietButton(title: id.replacingOccurrences(of: "_", with: " ")) {
-              Task { await model.logMove(routine: id, quick: true, moves: []) }
-            }
+        Text(day.weekLine)
+          .font(.system(size: 15))
+          .foregroundStyle(Theme.muted)
+        block("Midday", items: day.breaks, optional: day.middayOptional == true, empty: "No break scheduled today.")
+        block("Evening", items: day.evening, optional: false, empty: "Nothing scheduled. Log one if you did it.")
+        Button {
+          showQuick = true
+        } label: {
+          HStack {
+            Text("Log a break you already did")
+              .font(.system(size: 15))
+              .foregroundStyle(Theme.muted)
+            Spacer()
+            Image(systemName: "chevron.right")
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(Theme.muted)
           }
+          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
+        .buttonStyle(.plain)
       } else {
         Text("Loading…").foregroundStyle(Theme.muted)
       }
@@ -28,39 +39,148 @@ struct MoveView: View {
     .task { await model.loadMove() }
     .sheet(item: $routine) { item in
       NavigationStack {
-        MoveSessionView(routine: item)
+        MoveOverviewView(routine: item)
       }
+    }
+    .sheet(isPresented: $showQuick) {
+      NavigationStack {
+        QuickBreakSheet { id in
+          showQuick = false
+          Task { await model.logMove(routine: id, quick: true, moves: []) }
+        }
+      }
+      .presentationDetents([.medium])
     }
   }
 
-  private func block(_ title: String, items: [MoveMenuItem], empty: String) -> some View {
+  private func block(_ title: String, items: [MoveMenuItem], optional: Bool, empty: String) -> some View {
     Card {
-      Text(title).font(.system(size: 15, weight: .semibold))
-      if items.isEmpty {
-        Text(empty).font(.system(size: 13)).foregroundStyle(Theme.muted)
+      Text(title).font(.system(size: 17, weight: .semibold))
+      if optional {
+        Text("Nothing scheduled. A break is here if you want one.")
+          .font(.system(size: 15))
+          .foregroundStyle(Theme.muted)
+      }
+      if items.isEmpty && !optional {
+        Text(empty).font(.system(size: 15)).foregroundStyle(Theme.muted)
       }
       ForEach(items) { item in
         Button {
           Task { await open(item.routineId) }
         } label: {
-          VStack(alignment: .leading, spacing: 4) {
-            Text(item.title).font(.system(size: 15)).foregroundStyle(Theme.text)
-            Text(item.state == "next" ? "Suggested" : item.state == "done" ? "Done" : item.detail)
-              .font(.system(size: 13))
+          HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+              Text(item.title).font(.system(size: 17)).foregroundStyle(Theme.text)
+              Text(rowSubtitle(item))
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.muted)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+              .font(.system(size: 13, weight: .semibold))
               .foregroundStyle(Theme.muted)
           }
-          .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.vertical, 8)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
       }
     }
   }
 
+  private func rowSubtitle(_ item: MoveMenuItem) -> String {
+    let summary = item.summary ?? ""
+    if item.state == "next" { return summary.isEmpty ? "Suggested" : "Suggested · \(summary)" }
+    if item.state == "done" { return summary.isEmpty ? "Done" : "Done · \(summary)" }
+    return summary.isEmpty ? item.detail : summary
+  }
+
   private func open(_ id: String) async {
     if let catalog = try? await model.api.moveCatalog(), let found = catalog.routines.first(where: { $0.id == id }) {
       routine = found
     }
+  }
+}
+
+private struct QuickBreakSheet: View {
+  var choose: (String) -> Void
+  @Environment(\.dismiss) private var dismiss
+
+  private let rows = [
+    ("back_core", "Back & core"),
+    ("hips", "Hips"),
+    ("swings", "Swings"),
+    ("upper_back", "Upper back"),
+  ]
+
+  var body: some View {
+    ScreenStack {
+      Text("Log a break you already did")
+        .font(.system(size: 22, weight: .semibold))
+        .padding(.bottom, 4)
+      Text("This marks the whole break done, without the walkthrough.")
+        .font(.system(size: 15))
+        .foregroundStyle(Theme.muted)
+      ForEach(rows, id: \.0) { row in
+        Button {
+          choose(row.0)
+        } label: {
+          HStack {
+            Text(row.1).font(.system(size: 17)).foregroundStyle(Theme.text)
+            Spacer()
+            Image(systemName: "chevron.right")
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(Theme.muted)
+          }
+          .frame(minHeight: 48)
+        }
+        .buttonStyle(.plain)
+      }
+    }
+    .toolbar {
+      ToolbarItem(placement: .cancellationAction) {
+        Button("Close") { dismiss() }
+      }
+    }
+  }
+}
+
+struct MoveOverviewView: View {
+  var routine: MoveRoutine
+  @Environment(\.dismiss) private var dismiss
+  @State private var started = false
+
+  var body: some View {
+    ScreenStack {
+      Text(displayTitle(routine))
+        .font(.system(size: 22, weight: .semibold))
+        .padding(.bottom, 4)
+      Text(summaryLine(routine))
+        .font(.system(size: 15))
+        .foregroundStyle(Theme.muted)
+      Card {
+        ForEach(Array(routine.moves.enumerated()), id: \.element.id) { index, move in
+          VStack(alignment: .leading, spacing: 6) {
+            Text("\(move.name), \(doseLine(move))")
+              .font(.system(size: 16))
+            if let cue = cueLine(move) {
+              Text(cue).font(.system(size: 14)).foregroundStyle(Theme.muted)
+            }
+          }
+          .padding(.vertical, 8)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          if index < routine.moves.count - 1 {
+            Divider()
+          }
+        }
+      }
+      PrimaryButton(title: "Start") { started = true }
+    }
+    .navigationDestination(isPresented: $started) {
+      MoveSessionView(routine: routine) { dismiss() }
+    }
+    .navigationBarTitleDisplayMode(.inline)
   }
 }
 
@@ -76,8 +196,8 @@ private struct LoggedMove {
 
 struct MoveSessionView: View {
   var routine: MoveRoutine
+  var onFinished: () -> Void
   @EnvironmentObject private var model: AppModel
-  @Environment(\.dismiss) private var dismiss
   @State private var index = 0
   @State private var setIndex = 0
   @State private var phase = "first"
@@ -91,82 +211,131 @@ struct MoveSessionView: View {
 
   var body: some View {
     ScreenStack {
-      Text(routine.title).font(.system(size: 20, weight: .semibold))
       if rest > 0 {
-        Card {
-          Text("Rest").font(.system(size: 15, weight: .semibold))
-          Text("\(rest)s").font(.system(size: 28, weight: .semibold)).monospacedDigit()
-          QuietButton(title: "Skip rest") { rest = 0 }
-        }
+        Text("Rest")
+          .font(.system(size: 22, weight: .semibold))
+          .padding(.bottom, 4)
+        Text(clock(rest))
+          .font(.system(size: 56, weight: .light))
+          .monospacedDigit()
+        QuietButton(title: "Skip rest") { rest = 0 }
       } else if let move {
-        Card {
-          Text(move.name).font(.system(size: 15, weight: .semibold))
-          if let note = move.note {
-            Text(note).font(.system(size: 13)).foregroundStyle(Theme.muted)
+        HStack {
+          Button("Back") { goBack() }
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(index == 0 ? Theme.muted : Theme.accent)
+            .disabled(index == 0)
+          Spacer()
+          Text("Move \(index + 1) of \(routine.moves.count)")
+            .font(.system(size: 14))
+            .foregroundStyle(Theme.muted)
+          Spacer()
+          Button("Skip") { skip() }
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Theme.accent)
+        }
+        Text(move.name)
+          .font(.system(size: 28, weight: .semibold))
+          .padding(.bottom, 2)
+        Text(doseLine(move))
+          .font(.system(size: 17))
+          .foregroundStyle(Theme.text)
+        if move.kind == "timed", move.perSide {
+          Text(phase == "second" ? "Right side" : phase == "switch" ? "Switch sides" : "Left side")
+            .font(.system(size: 17))
+            .foregroundStyle(Theme.muted)
+        }
+        if let cue = cueLine(move), phase != "switch" {
+          Text(cue)
+            .font(.system(size: 15))
+            .foregroundStyle(Theme.muted)
+        }
+        if move.kind == "timed", phase == "switch" {
+          Text(clock(left))
+            .font(.system(size: 56, weight: .light))
+            .monospacedDigit()
+            .frame(maxWidth: .infinity, alignment: .leading)
+          Button("Skip switch") {
+            phase = "second"
+            left = move.durationSec ?? 0
+            running = (move.durationSec ?? 0) > 0
           }
-          if move.perSide {
-            Text("Per side").font(.system(size: 13)).foregroundStyle(Theme.muted)
-          }
-          if move.kind == "timed", move.perSide {
-            Text(phase == "second" ? "Right side" : phase == "switch" ? "Switch sides" : "Left side")
-              .font(.system(size: 15))
-          }
-          if move.kind == "timed", phase == "switch" {
-            Button {
-              phase = "second"
-              left = move.durationSec ?? 0
-            } label: {
-              Text("\(left)s · tap to skip")
-                .font(.system(size: 22, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 88)
-            }
-            .buttonStyle(.plain)
-          } else if move.kind == "timed" {
-            Text(left > 0 ? "\(left)s" : "Hold").font(.system(size: 28, weight: .semibold)).monospacedDigit()
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(Theme.accent)
+        } else if move.kind == "timed" {
+          Text(running || left > 0 ? clock(left) : (move.durationSec.map { clock($0) } ?? "Hold"))
+            .font(.system(size: 56, weight: .light))
+            .monospacedDigit()
+          if running {
             PrimaryButton(title: move.perSide && phase == "first" ? "Side done" : "Done") {
-              if move.perSide && phase == "first" {
-                phase = "switch"
-                left = 3
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-              } else {
-                advance(LoggedMove(moveId: move.id, name: move.name, sets: move.sets, reps: nil, durationSec: move.durationSec, weightLb: move.weightLb, perSide: move.perSide))
-              }
+              finishTimed(move)
             }
+          } else if phase == "first", (move.durationSec ?? 0) > 0 {
+            PrimaryButton(title: "Start timer") { startTimer(move) }
           } else {
-            if move.sets > 1 {
-              Text("Set \(setIndex + 1) of \(move.sets)").font(.system(size: 13)).foregroundStyle(Theme.muted)
-            }
-            TextField(move.perSide ? "Reps per side" : "Reps", text: $reps)
-              .keyboardType(.numberPad)
-              .font(.system(size: 22, weight: .semibold))
-            PrimaryButton(title: "Log") {
-              let count = Double(reps)
-              if setIndex + 1 < move.sets {
-                setIndex += 1
-                rest = move.restSec ?? 0
-              } else {
-                advance(LoggedMove(moveId: move.id, name: move.name, sets: move.sets, reps: count ?? move.targetReps, durationSec: nil, weightLb: move.weightLb, perSide: move.perSide))
-              }
-            }
+            PrimaryButton(title: "Done") { finishTimed(move) }
           }
+        } else {
+          if move.sets > 1 {
+            Text("Set \(setIndex + 1) of \(move.sets)")
+              .font(.system(size: 15))
+              .foregroundStyle(Theme.muted)
+          }
+          TextField(move.perSide ? "Reps per side" : "Reps", text: $reps)
+            .keyboardType(.numberPad)
+            .font(.system(size: 28, weight: .semibold))
+            .padding(.vertical, 8)
+          PrimaryButton(title: "Done") { logReps(move) }
         }
       } else {
-        Card {
-          Text("Done").font(.system(size: 15, weight: .semibold))
-          PrimaryButton(title: "Save") { Task { await finish() } }
-        }
+        Text("Done")
+          .font(.system(size: 22, weight: .semibold))
+        Text(displayTitle(routine))
+          .font(.system(size: 15))
+          .foregroundStyle(Theme.muted)
+        PrimaryButton(title: "Save", enabled: !logged.isEmpty) { Task { await finish() } }
       }
     }
     .onAppear { arm(routine.moves.first) }
     .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
       tick()
     }
+    .navigationBarTitleDisplayMode(.inline)
+  }
+
+  private func startTimer(_ move: CatalogMove) {
+    left = move.durationSec ?? 0
+    running = (move.durationSec ?? 0) > 0
+    if move.durationSec == nil { running = false }
+  }
+
+  private func finishTimed(_ move: CatalogMove) {
+    running = false
+    if move.perSide && phase == "first" {
+      phase = "switch"
+      left = 3
+      running = true
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      return
+    }
+    advance(LoggedMove(moveId: move.id, name: move.name, sets: move.sets, reps: nil, durationSec: move.durationSec, weightLb: move.weightLb, perSide: move.perSide))
+  }
+
+  private func logReps(_ move: CatalogMove) {
+    let count = Double(reps)
+    if setIndex + 1 < move.sets {
+      setIndex += 1
+      rest = move.restSec ?? 0
+      return
+    }
+    advance(LoggedMove(moveId: move.id, name: move.name, sets: move.sets, reps: count ?? move.targetReps, durationSec: nil, weightLb: move.weightLb, perSide: move.perSide))
   }
 
   private func arm(_ move: CatalogMove?) {
     phase = "first"
     setIndex = 0
-    left = move?.durationSec ?? 0
+    running = false
+    left = 0
     reps = move?.targetReps.map { String(Int($0)) } ?? ""
   }
 
@@ -175,7 +344,7 @@ struct MoveSessionView: View {
       rest -= 1
       return
     }
-    guard let move, move.kind == "timed", left > 0 else { return }
+    guard running, let move, move.kind == "timed", left > 0 else { return }
     left -= 1
     if left > 0 { return }
     if phase == "first", move.perSide {
@@ -185,6 +354,26 @@ struct MoveSessionView: View {
     } else if phase == "switch" {
       phase = "second"
       left = move.durationSec ?? 0
+      running = left > 0
+    } else {
+      running = false
+    }
+  }
+
+  private func goBack() {
+    guard index > 0 else { return }
+    if logged.count >= index { logged.removeLast() }
+    index -= 1
+    arm(routine.moves[index])
+  }
+
+  private func skip() {
+    let next = index + 1
+    if routine.moves.indices.contains(next) {
+      index = next
+      arm(routine.moves[next])
+    } else {
+      index = routine.moves.count
     }
   }
 
@@ -200,6 +389,7 @@ struct MoveSessionView: View {
   }
 
   private func finish() async {
+    guard !logged.isEmpty else { return }
     let moves: [[String: AnyEncodable]] = logged.map { move in
       [
         "moveId": AnyEncodable(move.moveId),
@@ -213,7 +403,66 @@ struct MoveSessionView: View {
       ]
     }
     if await model.logMove(routine: routine.id, quick: false, moves: moves) {
-      dismiss()
+      onFinished()
     }
   }
+}
+
+private func displayTitle(_ routine: MoveRoutine) -> String {
+  routine.id == "back_core" ? "Back & core" : routine.title
+}
+
+private func summaryLine(_ routine: MoveRoutine) -> String {
+  var seconds = 0
+  for move in routine.moves {
+    if move.kind == "timed" {
+      let hold = move.durationSec ?? 30
+      seconds += hold * (move.perSide ? 2 : 1)
+      if move.perSide { seconds += 3 }
+    } else {
+      let sets = max(1, move.sets)
+      seconds += sets * 45
+      if let rest = move.restSec { seconds += max(0, sets - 1) * rest }
+    }
+  }
+  let minutes = max(1, Int((Double(seconds) / 60).rounded()))
+  let count = routine.moves.count
+  return "~\(minutes) min · \(count) \(count == 1 ? "move" : "moves")"
+}
+
+private func doseLine(_ move: CatalogMove) -> String {
+  if let note = move.note, note.range(of: "spots|breaths|steps|direction", options: .regularExpression) != nil {
+    return note.replacingOccurrences(of: ".", with: "")
+  }
+  let side = move.perSide ? " per side" : ""
+  let weight = move.weightLb.map { " · \(Int($0)) lb" } ?? ""
+  if move.kind == "timed" {
+    guard let duration = move.durationSec else { return "Hold\(side)" }
+    return "\(holdLabel(duration))\(side)"
+  }
+  guard let reps = move.targetReps else { return move.perSide ? "Per side\(weight)" : "Reps\(weight)" }
+  let shown = reps.rounded() == reps ? String(Int(reps)) : String(reps)
+  if move.sets > 1 { return "\(move.sets) × \(shown)\(side)\(weight)" }
+  return "\(shown)\(side)\(weight)"
+}
+
+private func cueLine(_ move: CatalogMove) -> String? {
+  guard let note = move.note else { return nil }
+  let sentence = note.components(separatedBy: ". ").first?.replacingOccurrences(of: ".", with: "") ?? note
+  if sentence.range(of: "hinge|counter|pried", options: .regularExpression) != nil { return sentence }
+  return nil
+}
+
+private func holdLabel(_ seconds: Int) -> String {
+  if seconds >= 60, seconds % 60 == 0 {
+    let minutes = seconds / 60
+    return minutes == 1 ? "1 min" : "\(minutes) min"
+  }
+  return "\(seconds) sec"
+}
+
+private func clock(_ seconds: Int) -> String {
+  let minutes = seconds / 60
+  let remain = seconds % 60
+  return String(format: "%d:%02d", minutes, remain)
 }

@@ -1,6 +1,8 @@
 import {
   isWorkday,
   nextSwingSets,
+  routineSummary,
+  routineTitle,
   SWITCH_SIDES_SEC,
   weekDates,
   weekdayIndex,
@@ -17,6 +19,7 @@ export type DayView = {
   date: string;
   breaks: MenuItem[];
   evening: MenuItem[];
+  middayOptional: boolean;
   weekLine: string;
   moveLine: string;
   swingSets: number;
@@ -89,22 +92,33 @@ export async function day(repo: MobilityRepo, dateInput?: unknown): Promise<DayV
   const done = new Map<string, string>();
   for (const row of doneRows) if (!done.has(row.routine)) done.set(row.routine, row.id);
   const doneIds = new Set(done.keys());
-  const breaks = isWorkday(date)
-    ? markSuggested(
-        plan.midday
-          .map((id) => routineOf(plan, id))
-          .filter((routine): routine is Routine => routine != null)
-          .map((routine) => ({ routineId: routine.id, title: routine.title, detail: routine.detail, sessionId: done.get(routine.id) ?? null })),
-        doneIds,
-      ).map((item) => ({ ...item, sessionId: done.get(item.routineId) ?? null }))
-    : [];
+  const middayOptional = !isWorkday(date);
+  const breakRows = plan.midday
+    .map((id) => routineOf(plan, id))
+    .filter((routine): routine is Routine => routine != null)
+    .map((routine) => ({
+      routineId: routine.id,
+      title: routineTitle(routine.id, routine.title),
+      detail: routine.detail,
+      summary: routineSummary(routine),
+      sessionId: done.get(routine.id) ?? null,
+    }));
+  const breaks = (middayOptional ? breakRows.map((item) => ({ ...item, state: doneIds.has(item.routineId) ? ("done" as const) : ("todo" as const) })) : markSuggested(breakRows, doneIds)).map(
+    (item) => ({ ...item, sessionId: done.get(item.routineId) ?? null }),
+  );
   const scheduled = eveningScheduled(plan, date);
   const catchUp = scheduled ? null : await missedEvening(repo, plan, date);
   const eveningId = scheduled ?? catchUp;
   const eveningRoutine = eveningId ? routineOf(plan, eveningId) : undefined;
   const evening = eveningRoutine
     ? markSuggested(
-        [{ routineId: eveningRoutine.id, title: eveningRoutine.title, detail: scheduled ? eveningRoutine.detail : "From earlier this week", sessionId: null }],
+        [{
+          routineId: eveningRoutine.id,
+          title: routineTitle(eveningRoutine.id, eveningRoutine.title),
+          detail: scheduled ? eveningRoutine.detail : "From earlier this week",
+          summary: routineSummary(eveningRoutine),
+          sessionId: null,
+        }],
         doneIds,
       ).map((item) => ({ ...item, sessionId: done.get(item.routineId) ?? null }))
     : [];
@@ -112,13 +126,14 @@ export async function day(repo: MobilityRepo, dateInput?: unknown): Promise<DayV
   const nextBreak = breaks.find((item) => item.state === "next");
   const nextEvening = evening.find((item) => item.state === "next");
   const todayBits = [
-    nextBreak ? nextBreak.title : breaks.some((item) => item.state === "done") ? "Breaks done" : "No break yet",
+    nextBreak ? nextBreak.title : breaks.some((item) => item.state === "done") ? "Breaks done" : middayOptional ? "Optional break" : "No break yet",
     nextEvening ? nextEvening.title : evening.some((item) => item.state === "done") ? "Evening done" : null,
   ].filter(Boolean);
   return {
     date,
     breaks,
     evening,
+    middayOptional,
     weekLine: `This week: ${week.breaks === 1 ? "1 break" : `${week.breaks} breaks`} · ${week.evenings === 1 ? "1 evening session" : `${week.evenings} evening sessions`}`,
     moveLine: todayBits.join(" · "),
     swingSets: await swingSetsFor(repo, plan),

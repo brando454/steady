@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   breakItems,
+  doseLine,
   eveningItems,
   nextSidePhase,
   nextSwingSets,
@@ -61,6 +62,13 @@ test("per-side holds switch for three seconds, and a tap skips the switch", () =
   assert.equal(doorway?.durationSec, 30);
   assert.equal(doorway?.perSide, true);
   assert.equal(ROUTINES.find((routine) => routine.id === "hips")?.moves.find((move) => move.id === "goblet-squat-hold")?.perSide, false);
+});
+
+test("dose lines stay short and do not repeat a per-side label", () => {
+  const couch = ROUTINES.find((routine) => routine.id === "evening_hips")?.moves.find((move) => move.id === "evening-couch");
+  assert.equal(doseLine(couch!), "2 min per side");
+  const doorway = ROUTINES.find((routine) => routine.id === "evening_upper")?.moves.find((move) => move.id === "doorway-stretch");
+  assert.equal(doseLine(doorway!), "30 sec per side");
 });
 
 test("evening moves use the approved doses", () => {

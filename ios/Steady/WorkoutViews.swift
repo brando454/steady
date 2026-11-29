@@ -7,31 +7,36 @@ struct WorkoutView: View {
     NavigationStack(path: $model.workoutPath) {
       ScreenStack {
         Text("This week")
-          .font(.system(size: 20, weight: .semibold))
+          .font(.system(size: 22, weight: .semibold))
           .foregroundStyle(Theme.text)
+          .padding(.bottom, 4)
         if let week = model.week {
-          Text("\(week.doneCount) of \(week.total) done")
-            .font(.system(size: 13))
+          Text(weekSubtitle(week))
+            .font(.system(size: 15))
             .foregroundStyle(Theme.muted)
-          Text(week.rangeLabel).font(.system(size: 13)).foregroundStyle(Theme.muted)
           if let note = week.rampNote, !note.isEmpty {
-            Text(note).font(.system(size: 13)).foregroundStyle(Theme.warn)
+            Text(note).font(.system(size: 15)).foregroundStyle(Theme.warn)
           }
           BannerText(text: model.banner)
           ForEach(week.days) { day in
             NavigationLink(value: WorkoutRoute.day(day.id)) {
               Card {
-                HStack {
-                  VStack(alignment: .leading, spacing: 4) {
-                    Text(day.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                    Text(day.summary).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                HStack(alignment: .center, spacing: 12) {
+                  VStack(alignment: .leading, spacing: 6) {
+                    Text(day.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(day.summary).font(.system(size: 14)).foregroundStyle(Theme.muted)
                   }
-                  Spacer()
-                  Text(dayLabel(day))
-                    .font(.system(size: 12, weight: .regular))
+                  Spacer(minLength: 8)
+                  statusChip(day)
+                  Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.muted)
                 }
               }
+              .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                  .stroke(day.suggested ? Theme.accent : Color.clear, lineWidth: 1.5)
+              )
             }
             .buttonStyle(.plain)
             .id(day.id)
@@ -60,11 +65,26 @@ struct WorkoutView: View {
     }
   }
 
+  private func weekSubtitle(_ week: WeekPlan) -> String {
+    let range = week.rangeLabel.replacingOccurrences(of: " – ", with: "–")
+    return "\(range) · \(week.doneCount) of \(week.total) done"
+  }
+
   private func dayLabel(_ day: DayPlan) -> String {
     if day.status == "done" { return day.doneWeekday.map { "Done \($0)" } ?? "Done" }
     if day.status == "in_progress" { return "In progress" }
     if day.suggested { return "Up next" }
     return "Ready"
+  }
+
+  private func statusChip(_ day: DayPlan) -> some View {
+    Text(dayLabel(day))
+      .font(.system(size: 12, weight: .semibold))
+      .foregroundStyle(day.suggested ? Theme.accent : Theme.muted)
+      .padding(.horizontal, 10)
+      .padding(.vertical, 5)
+      .background(day.suggested ? Theme.accentSoft : Theme.fill)
+      .clipShape(Capsule())
   }
 }
 
@@ -74,18 +94,44 @@ struct DayDetailView: View {
 
   var body: some View {
     ScreenStack {
-      QuietButton(title: "This week") { model.workoutPath.removeLast() }
+      Button { model.workoutPath.removeLast() } label: {
+        HStack(spacing: 4) {
+          Image(systemName: "chevron.left")
+          Text("This week")
+        }
+        .font(.system(size: 16, weight: .semibold))
+        .foregroundStyle(Theme.accent)
+      }
+      .buttonStyle(.plain)
       if let day = model.week?.days.first(where: { $0.id == dayId }) {
-        Text(day.suggested ? "Up next" : (day.status == "done" ? "Done" : "This week"))
-          .font(.system(size: 13)).foregroundStyle(Theme.muted)
-        Text(day.name).font(.system(size: 20, weight: .semibold))
-        Text(day.summary).font(.system(size: 13)).foregroundStyle(Theme.muted)
-        if let note = model.week?.rampNote { Text(note).font(.system(size: 13)).foregroundStyle(Theme.warn) }
+        HStack(alignment: .firstTextBaseline) {
+          Text(day.name)
+            .font(.system(size: 22, weight: .semibold))
+          Spacer(minLength: 8)
+          Text(day.status == "done" ? (day.doneWeekday.map { "Done \($0)" } ?? "Done") : day.status == "in_progress" ? "In progress" : day.suggested ? "Up next" : "Ready")
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(day.suggested ? Theme.accent : Theme.muted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(day.suggested ? Theme.accentSoft : Theme.fill)
+            .clipShape(Capsule())
+        }
+        .padding(.bottom, 4)
+        Text(day.summary).font(.system(size: 15)).foregroundStyle(Theme.muted)
+        if let note = model.week?.rampNote, !note.isEmpty { Text(note).font(.system(size: 15)).foregroundStyle(Theme.warn) }
         Card {
-          ForEach(Array(day.exercises.enumerated()), id: \.offset) { _, exercise in
-            VStack(alignment: .leading, spacing: 2) {
-              Text(exercise.name).font(.system(size: 15, weight: .semibold))
-              Text(exercise.detail).font(.system(size: 13)).foregroundStyle(Theme.muted)
+          let exercises = day.exercises
+          ForEach(Array(exercises.enumerated()), id: \.offset) { index, exercise in
+            VStack(alignment: .leading, spacing: 6) {
+              Text(exercise.name).font(.system(size: 17, weight: .semibold))
+              Text(exercise.detail)
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 10)
+            if index < exercises.count - 1 {
+              Divider()
             }
           }
         }

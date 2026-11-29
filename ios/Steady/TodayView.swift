@@ -15,12 +15,19 @@ struct TodayView: View {
         QuietButton(title: "Settings") { showSettings = true }
       }
       Text(model.today?.greeting ?? "Today")
-        .font(.system(size: 20, weight: .semibold))
+        .font(.system(size: 22, weight: .semibold))
         .foregroundStyle(Theme.text)
+        .padding(.bottom, 4)
       BannerText(text: model.banner)
       if let today = model.today {
         if let glucose = today.glucoseDay {
-          DayGlucoseChart(day: glucose)
+          if glucose.unavailable && glucose.points.isEmpty {
+            Text("Glucose unavailable")
+              .font(.system(size: 15))
+              .foregroundStyle(Theme.muted)
+          } else {
+            DayGlucoseChart(day: glucose)
+          }
         }
         if let suggestion = today.suggestion {
           if suggestion.completedToday {
@@ -49,10 +56,18 @@ struct TodayView: View {
           model.tab = .move
         } label: {
           Card {
-            Text("Move today").font(.system(size: 15, weight: .semibold))
-            Text(today.move?.line ?? "Open Move").font(.system(size: 15))
-            if let week = today.move?.weekLine {
-              Text(week).font(.system(size: 13)).foregroundStyle(Theme.muted)
+            HStack(alignment: .center, spacing: 12) {
+              VStack(alignment: .leading, spacing: 6) {
+                Text("Move today").font(.system(size: 17, weight: .semibold))
+                Text(today.move?.line ?? "Open Move").font(.system(size: 16))
+                if let week = today.move?.weekLine {
+                  Text(week).font(.system(size: 14)).foregroundStyle(Theme.muted)
+                }
+              }
+              Spacer(minLength: 8)
+              Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.muted)
             }
           }
         }

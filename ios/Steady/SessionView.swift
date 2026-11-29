@@ -70,7 +70,7 @@ struct SessionView: View {
   }
 
   @ViewBuilder private func header(_ session: WorkoutSession) -> some View {
-    Text(session.name).font(.system(size: 20, weight: .semibold))
+    Text(session.name).font(.system(size: 22, weight: .semibold)).padding(.bottom, 4)
     if let note = session.rampNote, !note.isEmpty {
       Text(note).font(.system(size: 13)).foregroundStyle(Theme.warn)
     }

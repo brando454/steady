@@ -5,10 +5,10 @@ struct Card<Content: View>: View {
   var content: Content
   init(@ViewBuilder content: () -> Content) { self.content = content() }
   var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
+    VStack(alignment: .leading, spacing: 16) {
       content
     }
-    .padding(18)
+    .padding(20)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(Theme.card)
     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -214,12 +214,12 @@ struct ScreenStack<Content: View>: View {
   init(@ViewBuilder content: () -> Content) { self.content = content() }
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 22) {
+      VStack(alignment: .leading, spacing: 28) {
         content
       }
       .padding(.horizontal, 16)
-      .padding(.top, 12)
-      .padding(.bottom, 24)
+      .padding(.top, 18)
+      .padding(.bottom, 32)
       .frame(maxWidth: 480)
       .frame(maxWidth: .infinity)
       .background(ScrollKeeper())

@@ -80,7 +80,7 @@ h2 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line-height: 20
     16px
     max(16px, env(safe-area-inset-left, 0px));
 }
-main.main > * + * { margin-top: 22px; }
+main.main > * + * { margin-top: 28px; }
 main.main > h1 + *,
 main.main > .title-row + *,
 main.main > .top + * { margin-top: 28px; }
@@ -145,13 +145,25 @@ body.logging .main {
 .card {
   background: var(--card);
   border-radius: 18px;
-  padding: 18px;
+  padding: 20px;
   box-shadow: none;
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.chip.next { background: var(--accent-soft); color: var(--accent); }
+.timer { font-size: 48px; font-weight: 300; font-variant-numeric: tabular-nums; }
 .kicker {
   color: var(--muted);
   font-size: 12px;
@@ -293,7 +305,7 @@ body.logging .main {
 .fill { height: 100%; background: var(--accent); border-radius: 99px; }
 
 .lines { list-style: none; margin: 0; padding: 0; }
-.lines li { padding: 13px 0; border-top: 1px solid var(--line); }
+.lines li { padding: 16px 0; border-top: 1px solid var(--line); }
 .lines li:first-child { border-top: 0; }
 .plan { margin-top: 22px; margin-bottom: 0; padding: 6px 18px; }
 .plan-start { margin-top: 22px; }

@@ -1521,9 +1521,7 @@ final class AppModel: ObservableObject {
     guard refetch, unlocked else { return }
     await refreshToday()
     await refreshWeek()
-    if foodFollowsToday {
-      await loadFood(date: day)
-    }
+    await loadMove()
   }
 
   private func relogin() async -> Bool {
