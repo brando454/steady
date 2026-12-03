@@ -77,7 +77,7 @@ Calories are Mifflin–St Jeor BMR times the activity factor, plus the goal adju
 Keys stay on the server.
 
 - `GET /foods/search?q=` uses USDA FoodData Central. Missing `USDA_API_KEY` is `503` on this route only.
-- `GET /foods/barcode/:upc` searches USDA branded foods, then Open Food Facts. Missing `USDA_API_KEY` is `503` for this route too. No match is `404`.
+- `GET /foods/barcode/:upc` searches USDA branded foods, then Open Food Facts. Missing `USDA_API_KEY` is `503` for this route too. No match is `404`. Branded search nutrients are per 100 g, and `perServing` is derived from the serving weight. A label such as `1 serving (33 g)`, `240 ml`, or `12 fl oz` uses the weight in parentheses. `serving.grams` is set for grams. `serving.ml` is set for milliliters, and fluid ounces are converted to ml. Calories prefer `energy-kcal_100g`, then `energy-kj_100g / 4.184`, then `energy-kcal_serving`. `energy_100g` is kilojoules and is not stored as kcal. Food search is unchanged.
 - `GET /restaurants/search?q=` uses Spoonacular menu items. Missing `SPOONACULAR_API_KEY` is `503` on this route only.
 
 A hit looks like:
@@ -93,7 +93,7 @@ A hit looks like:
 }
 ```
 
-`source` is `usda`, `open_food_facts`, or `spoonacular`. Restaurant hits also include `restaurant`. `per100g` or `perServing` is null when the source has no gram weight to convert. Missing fiber stays null.
+`source` is `usda`, `open_food_facts`, or `spoonacular`. Restaurant hits also include `restaurant`. `per100g` or `perServing` is null when the source has no gram or milliliter weight to convert. Missing fiber stays null. A drink may include `serving.ml` and leave `serving.grams` null.
 
 USDA hits also include `servings`: a list of `{ "label", "grams", "quantity", "unit" }`. `unit` is `g`, `oz`, `cup`, `tbsp`, `tsp`, `piece`, or null. `quantity` is the count in that unit. A tablespoon or a piece is included when the USDA household text or `foodMeasures` / `foodPortions` has a gram weight. `serving` remains the primary household serving for older clients.
 
