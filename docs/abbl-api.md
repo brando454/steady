@@ -76,8 +76,8 @@ Calories are Mifflin–St Jeor BMR times the activity factor, plus the goal adju
 
 Keys stay on the server.
 
-- `GET /foods/search?q=` uses USDA FoodData Central. Missing `USDA_API_KEY` is `503` on this route only.
-- `GET /foods/barcode/:upc` searches USDA branded foods, then Open Food Facts. Missing `USDA_API_KEY` is `503` for this route too. No match is `404`. Branded search nutrients are per 100 g, and `perServing` is derived from the serving weight. A label such as `1 serving (33 g)`, `240 ml`, or `12 fl oz` uses the weight in parentheses. `serving.grams` is set for grams. `serving.ml` is set for milliliters, and fluid ounces are converted to ml. Calories prefer `energy-kcal_100g`, then `energy-kj_100g / 4.184`, then `energy-kcal_serving`. `energy_100g` is kilojoules and is not stored as kcal. Food search is unchanged.
+- `GET /foods/search?q=` uses USDA FoodData Central. Missing `USDA_API_KEY` is `503` on this route only. Search nutrients, including branded rows, are per 100 g, and `perServing` is derived from the serving weight. A label such as `1 serving (33 g)`, `240 ml`, or `12 fl oz` uses the weight in parentheses. `serving.grams` is set for grams. `serving.ml` is set for milliliters, and fluid ounces are converted to ml. Calories prefer kcal per 100 g, then kilojoules divided by 4.184, then label calories per serving. A kilojoule value is never stored as kcal.
+- `GET /foods/barcode/:upc` searches USDA branded foods, then Open Food Facts. Missing `USDA_API_KEY` is `503` for this route too. No match is `404`. It uses the same per-100 g, serving-weight, and energy rules. Open Food Facts calories prefer `energy-kcal_100g`, then `energy-kj_100g / 4.184`, then `energy-kcal_serving`. `energy_100g` is kilojoules and is not stored as kcal.
 - `GET /restaurants/search?q=` uses Spoonacular menu items. Missing `SPOONACULAR_API_KEY` is `503` on this route only.
 
 A hit looks like:

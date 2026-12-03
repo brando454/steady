@@ -9,7 +9,7 @@ import { parseMacro, readIngredient, scaleIngredient, totalNutrients } from "../
 import { estimatePhotos, fillNutrition, helpRecipe, parseEstimate, parseLabel } from "../src/server/abbl/vision";
 import { createAbblRouter } from "../src/server/abbl/router";
 import { suggestTargets } from "../src/server/abbl/targets";
-import { lookupBarcode, parseOpenFoodFacts, parseServingLabel, parseUsdaFoods } from "../src/server/abbl/foods";
+import { lookupBarcode, parseOpenFoodFacts, parseServingLabel, parseUsdaFoods, searchUsda } from "../src/server/abbl/foods";
 import { HttpError } from "../src/server/util";
 
 const oats = {
@@ -239,11 +239,9 @@ test("barcode nutrition uses the package weight, per 100 g search rows, and kilo
   assert.equal(tablespoon?.perServing, null);
 
   const search = parseUsdaFoods({ foods: [jifSearch] });
-  assert.equal(search[0]?.perServing?.kcal, 606);
-  const barcode = parseUsdaFoods({ foods: [jifSearch] }, { brandedPer100g: true });
-  assert.equal(barcode[0]?.per100g?.kcal, 606);
-  assert.equal(barcode[0]?.serving.grams, 33);
-  assert.equal(barcode[0]?.perServing?.kcal, 200);
+  assert.equal(search[0]?.per100g?.kcal, 606);
+  assert.equal(search[0]?.serving.grams, 33);
+  assert.equal(search[0]?.perServing?.kcal, 200);
 
   const previousKey = process.env.USDA_API_KEY;
   process.env.USDA_API_KEY = "test-key";
@@ -257,6 +255,132 @@ test("barcode nutrition uses the package weight, per 100 g search rows, and kilo
     assert.equal(hit?.per100g?.kcal, 606);
     assert.equal(hit?.perServing?.kcal, 200);
     assert.equal(hit?.serving.grams, 33);
+  } finally {
+    if (previousKey == null) delete process.env.USDA_API_KEY;
+    else process.env.USDA_API_KEY = previousKey;
+  }
+});
+
+test("food search treats branded rows as per 100 g and reads the package size", async () => {
+  const macros = (nutrients: Record<string, unknown>[]) => [
+    { nutrientId: 1003, value: 10 },
+    { nutrientId: 1005, value: 10 },
+    { nutrientId: 1004, value: 10 },
+    ...nutrients,
+  ];
+  const parenthetical = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 2,
+        description: "Peanut butter",
+        dataType: "Branded",
+        servingSize: 1,
+        servingSizeUnit: "serving",
+        householdServingFullText: "1 serving (33 g)",
+        foodNutrients: macros([{ nutrientId: 1008, nutrientName: "Energy", unitName: "KCAL", value: 606 }]),
+      },
+    ],
+  });
+  assert.equal(parenthetical[0]?.serving.grams, 33);
+  assert.equal(parenthetical[0]?.serving.ml, undefined);
+  assert.equal(parenthetical[0]?.per100g?.kcal, 606);
+  assert.equal(parenthetical[0]?.perServing?.kcal, 200);
+
+  const can = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 3,
+        description: "Sparkling water",
+        dataType: "Branded",
+        servingSize: 240,
+        servingSizeUnit: "ml",
+        householdServingFullText: "1 can",
+        foodNutrients: macros([{ nutrientId: 1008, unitName: "KCAL", value: 42 }]),
+      },
+    ],
+  });
+  assert.equal(can[0]?.serving.grams, null);
+  assert.equal(can[0]?.serving.ml, 240);
+  assert.equal(can[0]?.perServing?.kcal, 100.8);
+
+  const bottle = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 4,
+        description: "Cola zero",
+        dataType: "Branded",
+        servingSize: 1,
+        servingSizeUnit: "serving",
+        householdServingFullText: "1 bottle (12 fl oz)",
+        foodNutrients: macros([{ nutrientId: 1008, unitName: "KCAL", value: 0 }]),
+      },
+    ],
+  });
+  assert.equal(bottle[0]?.serving.grams, null);
+  assert.equal(bottle[0]?.serving.ml, 355);
+  assert.equal(bottle[0]?.perServing?.kcal, 0);
+  assert.equal(bottle[0]?.servings[0]?.ml, 355);
+
+  const kilojoules = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 5,
+        description: "Kilojoule peanut butter",
+        dataType: "Branded",
+        servingSize: 33,
+        servingSizeUnit: "g",
+        foodNutrients: macros([{ nutrientId: 1008, nutrientName: "Energy", unitName: "kJ", value: 2408 }]),
+      },
+    ],
+  });
+  assert.equal(kilojoules[0]?.per100g?.kcal, 575.5);
+  assert.equal(kilojoules[0]?.perServing?.kcal, 189.9);
+  assert.notEqual(kilojoules[0]?.per100g?.kcal, 2408);
+
+  const onlyKj = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 6,
+        description: "Kilojoule only",
+        dataType: "Branded",
+        servingSize: 33,
+        servingSizeUnit: "g",
+        foodNutrients: macros([{ nutrientId: 1062, nutrientName: "Energy", unitName: "kJ", value: 2408 }]),
+      },
+    ],
+  });
+  assert.equal(onlyKj[0]?.per100g?.kcal, 575.5);
+
+  const labelCalories = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 7,
+        description: "Clif bar",
+        dataType: "Branded",
+        servingSize: 1,
+        servingSizeUnit: "serving",
+        householdServingFullText: "1 bar (68 g)",
+        labelNutrients: { calories: { value: 250 } },
+        foodNutrients: macros([]),
+      },
+    ],
+  });
+  assert.equal(labelCalories[0]?.serving.grams, 68);
+  assert.equal(labelCalories[0]?.per100g?.kcal, 367.6);
+  assert.equal(labelCalories[0]?.perServing?.kcal, 250);
+
+  const previousKey = process.env.USDA_API_KEY;
+  process.env.USDA_API_KEY = "test-key";
+  try {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      assert.equal(url.includes("dataType=Branded"), false);
+      return new Response(JSON.stringify({ foods: [jifSearch] }), { status: 200 });
+    };
+    const hits = await searchUsda("jif", fetchImpl);
+    assert.equal(hits[0]?.per100g?.kcal, 606);
+    assert.equal(hits[0]?.perServing?.kcal, 200);
+    assert.equal(hits[0]?.serving.grams, 33);
   } finally {
     if (previousKey == null) delete process.env.USDA_API_KEY;
     else process.env.USDA_API_KEY = previousKey;
