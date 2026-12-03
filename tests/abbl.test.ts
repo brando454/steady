@@ -9,7 +9,7 @@ import { parseMacro, readIngredient, scaleIngredient, totalNutrients } from "../
 import { estimatePhotos, fillNutrition, helpRecipe, parseEstimate, parseLabel } from "../src/server/abbl/vision";
 import { createAbblRouter } from "../src/server/abbl/router";
 import { suggestTargets } from "../src/server/abbl/targets";
-import { parseOpenFoodFacts, parseServingLabel, parseUsdaFoods } from "../src/server/abbl/foods";
+import { lookupBarcode, parseOpenFoodFacts, parseServingLabel, parseUsdaFoods, searchUsda } from "../src/server/abbl/foods";
 import { HttpError } from "../src/server/util";
 
 const oats = {
@@ -112,6 +112,279 @@ test("USDA and Open Food Facts keep a missing fiber null", () => {
     "0000000000000",
   );
   assert.equal(off?.per100g?.fiber_g, null);
+});
+
+const jifSearch = {
+  fdcId: 515002,
+  description: "Jif Creamy Peanut Butter",
+  brandName: "Jif",
+  dataType: "Branded",
+  servingSize: 33,
+  servingSizeUnit: "g",
+  householdServingFullText: "2 Tbsp",
+  foodNutrients: [
+    { nutrientId: 1008, value: 606 },
+    { nutrientId: 1003, value: 22.4 },
+    { nutrientId: 1005, value: 22.7 },
+    { nutrientId: 1004, value: 50 },
+  ],
+};
+
+test("barcode nutrition uses the package weight, per 100 g search rows, and kilojoules", async () => {
+  const jif = parseOpenFoodFacts(
+    {
+      product: {
+        product_name: "Jif Creamy Peanut Butter",
+        serving_size: "1 serving (33 g)",
+        nutriments: {
+          "energy-kcal_100g": 575.8,
+          "energy-kj_100g": 9999,
+          energy_100g: 9999,
+          proteins_100g: 22.4,
+          carbohydrates_100g: 20.6,
+          fat_100g: 49.7,
+          fiber_100g: 6,
+        },
+      },
+    },
+    "051500255162",
+  );
+  assert.equal(jif?.serving.grams, 33);
+  assert.equal(jif?.serving.ml, undefined);
+  assert.equal(jif?.per100g?.kcal, 575.8);
+  assert.equal(jif?.perServing?.kcal, 190);
+  assert.equal(jif?.servings[0]?.grams, 33);
+
+  const can = parseOpenFoodFacts(
+    {
+      product: {
+        product_name: "Sparkling water",
+        serving_size: "1 can (240 ml)",
+        nutriments: { "energy-kcal_100g": 0, proteins_100g: 0, carbohydrates_100g: 0, fat_100g: 0 },
+      },
+    },
+    "0000000000240",
+  );
+  assert.equal(can?.serving.grams, null);
+  assert.equal(can?.serving.ml, 240);
+  assert.equal(can?.perServing?.kcal, 0);
+
+  const cola = parseOpenFoodFacts(
+    {
+      product: {
+        product_name: "Cola zero",
+        serving_size: "1 bottle (12 fl oz)",
+        nutriments: { "energy-kcal_100g": 0, proteins_100g: 0, carbohydrates_100g: 0, fat_100g: 0, fiber_100g: 0 },
+      },
+    },
+    "049000042566",
+  );
+  assert.equal(cola?.serving.grams, null);
+  assert.equal(cola?.serving.ml, 355);
+  assert.equal(cola?.perServing?.kcal, 0);
+  assert.equal(cola?.servings[0]?.ml, 355);
+
+  const kilojoules = parseOpenFoodFacts(
+    {
+      product: {
+        product_name: "Kilojoule peanut butter",
+        serving_size: "1 serving (33 g)",
+        nutriments: { energy_100g: 9999, "energy-kj_100g": 2408, proteins_100g: 22, carbohydrates_100g: 20, fat_100g: 50 },
+      },
+    },
+    "051500255163",
+  );
+  assert.equal(kilojoules?.per100g?.kcal, 575.5);
+  assert.equal(kilojoules?.perServing?.kcal, 189.9);
+  assert.notEqual(kilojoules?.per100g?.kcal, 9999);
+
+  const servingEnergy = parseOpenFoodFacts(
+    {
+      product: {
+        product_name: "Clif bar",
+        serving_size: "1 bar (68 g)",
+        nutriments: { "energy-kcal_serving": 250, energy_100g: 4184, proteins_100g: 14, carbohydrates_100g: 60, fat_100g: 12 },
+      },
+    },
+    "722252100900",
+  );
+  assert.equal(servingEnergy?.serving.grams, 68);
+  assert.equal(servingEnergy?.per100g?.kcal, 367.6);
+  assert.equal(servingEnergy?.perServing?.kcal, 250);
+
+  const bare = parseOpenFoodFacts(
+    {
+      product: {
+        product_name: "Only kilojoules in energy_100g",
+        serving_size: "1 serving (33 g)",
+        nutriments: { energy_100g: 2408, proteins_100g: 22, carbohydrates_100g: 20, fat_100g: 50 },
+      },
+    },
+    "051500255164",
+  );
+  assert.equal(bare, null);
+
+  const tablespoon = parseOpenFoodFacts(
+    {
+      product: {
+        product_name: "Oil",
+        serving_size: "2 Tbsp",
+        nutriments: { "energy-kcal_100g": 884, proteins_100g: 0, carbohydrates_100g: 0, fat_100g: 100 },
+      },
+    },
+    "0000000000002",
+  );
+  assert.equal(tablespoon?.serving.grams, null);
+  assert.equal(tablespoon?.serving.ml, undefined);
+  assert.equal(tablespoon?.perServing, null);
+
+  const search = parseUsdaFoods({ foods: [jifSearch] });
+  assert.equal(search[0]?.per100g?.kcal, 606);
+  assert.equal(search[0]?.serving.grams, 33);
+  assert.equal(search[0]?.perServing?.kcal, 200);
+
+  const previousKey = process.env.USDA_API_KEY;
+  process.env.USDA_API_KEY = "test-key";
+  try {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      assert.match(url, /dataType=Branded/);
+      return new Response(JSON.stringify({ foods: [jifSearch] }), { status: 200 });
+    };
+    const hit = await lookupBarcode("051500255162", fetchImpl);
+    assert.equal(hit?.per100g?.kcal, 606);
+    assert.equal(hit?.perServing?.kcal, 200);
+    assert.equal(hit?.serving.grams, 33);
+  } finally {
+    if (previousKey == null) delete process.env.USDA_API_KEY;
+    else process.env.USDA_API_KEY = previousKey;
+  }
+});
+
+test("food search treats branded rows as per 100 g and reads the package size", async () => {
+  const macros = (nutrients: Record<string, unknown>[]) => [
+    { nutrientId: 1003, value: 10 },
+    { nutrientId: 1005, value: 10 },
+    { nutrientId: 1004, value: 10 },
+    ...nutrients,
+  ];
+  const parenthetical = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 2,
+        description: "Peanut butter",
+        dataType: "Branded",
+        servingSize: 1,
+        servingSizeUnit: "serving",
+        householdServingFullText: "1 serving (33 g)",
+        foodNutrients: macros([{ nutrientId: 1008, nutrientName: "Energy", unitName: "KCAL", value: 606 }]),
+      },
+    ],
+  });
+  assert.equal(parenthetical[0]?.serving.grams, 33);
+  assert.equal(parenthetical[0]?.serving.ml, undefined);
+  assert.equal(parenthetical[0]?.per100g?.kcal, 606);
+  assert.equal(parenthetical[0]?.perServing?.kcal, 200);
+
+  const can = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 3,
+        description: "Sparkling water",
+        dataType: "Branded",
+        servingSize: 240,
+        servingSizeUnit: "ml",
+        householdServingFullText: "1 can",
+        foodNutrients: macros([{ nutrientId: 1008, unitName: "KCAL", value: 42 }]),
+      },
+    ],
+  });
+  assert.equal(can[0]?.serving.grams, null);
+  assert.equal(can[0]?.serving.ml, 240);
+  assert.equal(can[0]?.perServing?.kcal, 100.8);
+
+  const bottle = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 4,
+        description: "Cola zero",
+        dataType: "Branded",
+        servingSize: 1,
+        servingSizeUnit: "serving",
+        householdServingFullText: "1 bottle (12 fl oz)",
+        foodNutrients: macros([{ nutrientId: 1008, unitName: "KCAL", value: 0 }]),
+      },
+    ],
+  });
+  assert.equal(bottle[0]?.serving.grams, null);
+  assert.equal(bottle[0]?.serving.ml, 355);
+  assert.equal(bottle[0]?.perServing?.kcal, 0);
+  assert.equal(bottle[0]?.servings[0]?.ml, 355);
+
+  const kilojoules = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 5,
+        description: "Kilojoule peanut butter",
+        dataType: "Branded",
+        servingSize: 33,
+        servingSizeUnit: "g",
+        foodNutrients: macros([{ nutrientId: 1008, nutrientName: "Energy", unitName: "kJ", value: 2408 }]),
+      },
+    ],
+  });
+  assert.equal(kilojoules[0]?.per100g?.kcal, 575.5);
+  assert.equal(kilojoules[0]?.perServing?.kcal, 189.9);
+  assert.notEqual(kilojoules[0]?.per100g?.kcal, 2408);
+
+  const onlyKj = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 6,
+        description: "Kilojoule only",
+        dataType: "Branded",
+        servingSize: 33,
+        servingSizeUnit: "g",
+        foodNutrients: macros([{ nutrientId: 1062, nutrientName: "Energy", unitName: "kJ", value: 2408 }]),
+      },
+    ],
+  });
+  assert.equal(onlyKj[0]?.per100g?.kcal, 575.5);
+
+  const labelCalories = parseUsdaFoods({
+    foods: [
+      {
+        fdcId: 7,
+        description: "Clif bar",
+        dataType: "Branded",
+        servingSize: 1,
+        servingSizeUnit: "serving",
+        householdServingFullText: "1 bar (68 g)",
+        labelNutrients: { calories: { value: 250 } },
+        foodNutrients: macros([]),
+      },
+    ],
+  });
+  assert.equal(labelCalories[0]?.serving.grams, 68);
+  assert.equal(labelCalories[0]?.per100g?.kcal, 367.6);
+  assert.equal(labelCalories[0]?.perServing?.kcal, 250);
+
+  const previousKey = process.env.USDA_API_KEY;
+  process.env.USDA_API_KEY = "test-key";
+  try {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      assert.equal(url.includes("dataType=Branded"), false);
+      return new Response(JSON.stringify({ foods: [jifSearch] }), { status: 200 });
+    };
+    const hits = await searchUsda("jif", fetchImpl);
+    assert.equal(hits[0]?.per100g?.kcal, 606);
+    assert.equal(hits[0]?.perServing?.kcal, 200);
+    assert.equal(hits[0]?.serving.grams, 33);
+  } finally {
+    if (previousKey == null) delete process.env.USDA_API_KEY;
+    else process.env.USDA_API_KEY = previousKey;
+  }
 });
 
 async function redeem(base: string, code: string, name?: string) {

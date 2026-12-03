@@ -6,6 +6,8 @@ export type FoodServing = {
   grams: number | null;
   quantity: number | null;
   unit: IngredientUnit | null;
+  /** Set for a milliliter or fluid-ounce serving. Fluid ounces are already converted. */
+  ml?: number;
 };
 
 export type FoodHit = {
@@ -14,7 +16,7 @@ export type FoodHit = {
   source: "usda" | "open_food_facts" | "spoonacular";
   restaurant?: string;
   per100g: Nutrients | null;
-  serving: { label: string | null; grams: number | null };
+  serving: { label: string | null; grams: number | null; ml?: number };
   servings: FoodServing[];
   perServing: Nutrients | null;
 };
@@ -60,6 +62,51 @@ function usdaValue(food: Record<string, unknown>, ids: number[]): number | null 
     return num(row.value ?? row.amount);
   }
   return null;
+}
+
+/** Search rows are per 100 g. Kilojoules are converted, and a per-serving label calorie is scaled when that is all we have. */
+function usdaKcalPer100g(food: Record<string, unknown>, measure: number | null): number | null {
+  const list = Array.isArray(food.foodNutrients) ? food.foodNutrients : [];
+  let kcal: number | null = null;
+  let kilojoules: number | null = null;
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const nutrient = row.nutrient as { id?: number; number?: string; name?: string } | undefined;
+    const id = Number(row.nutrientId ?? nutrient?.id);
+    const number = String(row.nutrientNumber ?? nutrient?.number ?? "");
+    const unit = String(row.unitName ?? "").toLowerCase();
+    const name = String(row.nutrientName ?? nutrient?.name ?? "").toLowerCase();
+    const value = num(row.value ?? row.amount);
+    if (value == null) continue;
+    const energy = id === 1008 || id === 1062 || id === 2047 || id === 2048 || number === "208" || number === "268" || name === "energy" || name.startsWith("energy");
+    if (!energy) continue;
+    const isKj = unit === "kj" || unit.includes("kj") || id === 1062 || number === "268";
+    if (isKj) {
+      if (kilojoules == null) kilojoules = value;
+    } else if (kcal == null) {
+      kcal = value;
+    }
+  }
+  if (kcal != null) return kcal;
+  if (kilojoules != null) return kilojoules / 4.184;
+  const label = food.labelNutrients as { calories?: { value?: unknown } } | undefined;
+  const perServing = num(label?.calories?.value);
+  if (perServing != null && measure) return (perServing * 100) / measure;
+  return null;
+}
+
+function usdaMeasure(food: Record<string, unknown>): { grams: number | null; ml: number | null } {
+  const household = typeof food.householdServingFullText === "string" ? food.householdServingFullText : null;
+  if (household) {
+    const fromLabel = parsePackageSize(household);
+    if (fromLabel.grams != null || fromLabel.ml != null) return fromLabel;
+  }
+  if (food.servingSize != null && String(food.servingSizeUnit ?? "").trim()) {
+    const fromSize = parsePackageSize(`${food.servingSize} ${food.servingSizeUnit}`);
+    if (fromSize.grams != null || fromSize.ml != null) return fromSize;
+  }
+  return { grams: null, ml: null };
 }
 
 const UNIT_WORDS: Record<string, IngredientUnit> = {
@@ -114,25 +161,76 @@ function servingGrams(size: unknown, unit: unknown): number | null {
   return null;
 }
 
-function servingEntry(label: string, grams: number | null, quantity: number | null, unit: IngredientUnit | null): FoodServing | null {
-  const text = label.trim();
-  if (!text && grams == null) return null;
-  return { label: text || `${grams} g`, grams, quantity, unit };
+const FL_OZ_ML = 29.5735;
+
+function measureIn(text: string): { grams: number | null; ml: number | null } | null {
+  const lower = text.toLowerCase();
+  const fluid = lower.match(/(\d+(?:\.\d+)?)\s*fl\.?\s*oz\b/);
+  if (fluid) {
+    const ounces = num(fluid[1]);
+    if (ounces == null || ounces <= 0) return null;
+    return { grams: null, ml: Math.round(ounces * FL_OZ_ML) };
+  }
+  const metric = lower.match(/(\d+(?:\.\d+)?)\s*(ml|g|grm|gram|grams)\b/);
+  if (metric) {
+    const amount = num(metric[1]);
+    if (amount == null || amount <= 0) return null;
+    if (metric[2] === "ml") return { grams: null, ml: round1(amount) };
+    return { grams: round1(amount), ml: null };
+  }
+  const ounces = lower.match(/(\d+(?:\.\d+)?)\s*(oz|ounce|ounces)\b/);
+  if (ounces) {
+    const amount = num(ounces[1]);
+    if (amount == null || amount <= 0) return null;
+    return { grams: servingGrams(amount, "oz"), ml: null };
+  }
+  return null;
 }
 
-function usdaServings(food: Record<string, unknown>, household: string | null, grams: number | null): FoodServing[] {
+/** Weight inside a package label. "1 serving (33 g)" is 33 g, not 1 serving. */
+export function parsePackageSize(text: string): { grams: number | null; ml: number | null } {
+  const source = text.trim();
+  for (const match of source.matchAll(/\(([^)]*)\)/g)) {
+    const found = measureIn(match[1] ?? "");
+    if (found) return found;
+  }
+  const direct = measureIn(source);
+  if (direct) return direct;
+  const amount = source.match(/[\d.]+/)?.[0];
+  const unit = source.match(/[a-zA-Z]+/)?.[0] ?? "g";
+  return { grams: amount ? servingGrams(amount, unit) : null, ml: null };
+}
+
+function servingEntry(label: string, grams: number | null, quantity: number | null, unit: IngredientUnit | null, ml: number | null = null): FoodServing | null {
+  const text = label.trim();
+  if (!text && grams == null && ml == null) return null;
+  const entry: FoodServing = { label: text || (grams != null ? `${grams} g` : `${ml} ml`), grams, quantity, unit };
+  if (ml != null) entry.ml = ml;
+  return entry;
+}
+
+function sizedServing(label: string | null, grams: number | null, ml: number | null): FoodHit["serving"] {
+  const serving: FoodHit["serving"] = { label, grams };
+  if (ml != null) serving.ml = ml;
+  return serving;
+}
+
+function usdaServings(food: Record<string, unknown>, household: string | null, grams: number | null, ml: number | null): FoodServing[] {
   const servings: FoodServing[] = [];
   const seen = new Set<string>();
   const add = (entry: FoodServing | null) => {
     if (!entry) return;
-    const key = `${entry.label}|${entry.grams ?? ""}|${entry.unit ?? ""}`;
+    const key = `${entry.label}|${entry.grams ?? ""}|${entry.ml ?? ""}|${entry.unit ?? ""}`;
     if (seen.has(key)) return;
     seen.add(key);
     servings.push(entry);
   };
   if (household) {
     const parsed = parseServingLabel(household);
-    add(servingEntry(household, grams, parsed.quantity, parsed.unit));
+    const fromLabel = parsePackageSize(household);
+    const entryGrams = fromLabel.grams ?? (fromLabel.ml == null ? grams : null);
+    const entryMl = fromLabel.ml ?? (fromLabel.grams == null ? ml : null);
+    add(servingEntry(household, entryGrams, parsed.quantity, parsed.unit, entryMl));
   }
   const lists = [food.foodMeasures, food.foodPortions].filter(Array.isArray) as unknown[][];
   for (const list of lists) {
@@ -158,25 +256,27 @@ export function parseUsdaFoods(payload: unknown): FoodHit[] {
   for (const item of foods) {
     if (!item || typeof item !== "object") continue;
     const food = item as Record<string, unknown>;
-    const kcal = usdaValue(food, [1008]);
+    const size = usdaMeasure(food);
+    const measure = size.grams ?? size.ml;
+    const kcal = usdaKcalPer100g(food, measure);
     const protein = usdaValue(food, [1003]);
     const carbs = usdaValue(food, [1005]);
     const fat = usdaValue(food, [1004]);
     const fiber = usdaValue(food, [1079]);
     const parsed = nutrients(kcal, protein, carbs, fat, fiber);
     if (!parsed || food.fdcId == null) continue;
-    const branded = String(food.dataType ?? "").toLowerCase() === "branded";
-    const grams = servingGrams(food.servingSize, food.servingSizeUnit);
-    const paired = pair(parsed, grams, !branded);
+    const paired = pair(parsed, measure, true);
     const description = [food.brandName, food.description].filter((part) => typeof part === "string" && part.trim()).join(" ");
     const household = typeof food.householdServingFullText === "string" ? food.householdServingFullText : null;
-    const servings = usdaServings(food, household, grams);
+    const servings = usdaServings(food, household, size.grams, size.ml);
+    const grams = size.grams ?? (size.ml == null ? servings[0]?.grams ?? null : null);
+    const ml = size.ml ?? (size.grams == null ? servings[0]?.ml ?? null : null);
     hits.push({
       id: `usda:${food.fdcId}`,
       name: description || "Food",
       source: "usda",
       per100g: paired.per100g,
-      serving: { label: household ?? (grams ? `${grams} g` : servings[0]?.label ?? null), grams: grams ?? servings[0]?.grams ?? null },
+      serving: sizedServing(household ?? (grams != null ? `${grams} g` : ml != null ? `${ml} ml` : servings[0]?.label ?? null), grams, ml),
       servings,
       perServing: paired.perServing,
     });
@@ -184,29 +284,42 @@ export function parseUsdaFoods(payload: unknown): FoodHit[] {
   return hits;
 }
 
+function offKcalPer100g(nutriments: Record<string, unknown>, measure: number | null): number | null {
+  const kcal = num(nutriments["energy-kcal_100g"]);
+  if (kcal != null) return kcal;
+  const kilojoules = num(nutriments["energy-kj_100g"]);
+  if (kilojoules != null) return kilojoules / 4.184;
+  const perServing = num(nutriments["energy-kcal_serving"]);
+  if (perServing != null && measure) return (perServing * 100) / measure;
+  // energy_100g is kilojoules. It is not a calorie count.
+  return null;
+}
+
 export function parseOpenFoodFacts(payload: unknown, upc: string): FoodHit | null {
   if (!payload || typeof payload !== "object") return null;
   const product = (payload as { product?: Record<string, unknown> }).product;
   if (!product || typeof product !== "object") return null;
   const nutriments = (product.nutriments ?? {}) as Record<string, unknown>;
+  const servingText = typeof product.serving_size === "string" ? product.serving_size : null;
+  const size = servingText ? parsePackageSize(servingText) : { grams: null, ml: null };
+  const measure = size.grams ?? size.ml;
   const parsed = nutrients(
-    num(nutriments["energy-kcal_100g"]),
+    offKcalPer100g(nutriments, measure),
     num(nutriments.proteins_100g),
     num(nutriments.carbohydrates_100g),
     num(nutriments.fat_100g),
     nutriments.fiber_100g == null ? null : num(nutriments.fiber_100g),
   );
   if (!parsed) return null;
-  const servingText = typeof product.serving_size === "string" ? product.serving_size : null;
-  const grams = servingText ? servingGrams(servingText.match(/[\d.]+/)?.[0], servingText.match(/[a-zA-Z]+/)?.[0] ?? "g") : null;
-  const paired = pair(parsed, grams, true);
+  const paired = pair(parsed, measure, true);
+  const household = servingText ? parseServingLabel(servingText) : { quantity: null, unit: null };
   return {
     id: `off:${upc}`,
     name: typeof product.product_name === "string" && product.product_name.trim() ? product.product_name.trim() : "Packaged food",
     source: "open_food_facts",
     per100g: paired.per100g,
-    serving: { label: servingText, grams },
-    servings: servingText ? [{ label: servingText, grams, ...parseServingLabel(servingText) }] : [],
+    serving: sizedServing(servingText, size.grams, size.ml),
+    servings: servingText ? [servingEntry(servingText, size.grams, household.quantity, household.unit, size.ml)].filter((entry) => entry != null) : [],
     perServing: paired.perServing,
   };
 }
