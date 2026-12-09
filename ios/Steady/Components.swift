@@ -191,7 +191,7 @@ private struct ScrollKeeper: UIViewRepresentable {
         keyboardFrame = frame
       }
       let screenMax = scroll.window?.bounds.maxY ?? UIScreen.main.bounds.maxY
-      let hiding = note.name == .keyboardWillHide || note.name == .keyboardDidHide || keyboardFrame.height < 1 || keyboardFrame.minY >= screenMax - 1
+      let hiding = note.name == UIResponder.keyboardWillHideNotification || note.name == UIResponder.keyboardDidHideNotification || keyboardFrame.height < 1 || keyboardFrame.minY >= screenMax - 1
       if !hiding, savedOffset == nil {
         savedOffset = scroll.contentOffset.y
       }
@@ -203,7 +203,7 @@ private struct ScrollKeeper: UIViewRepresentable {
       for delay in [0.05, 0.16, 0.35, 0.6] {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: settle)
       }
-      if note.name == .keyboardDidHide {
+      if note.name == UIResponder.keyboardDidHideNotification {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
           self?.savedOffset = nil
         }
