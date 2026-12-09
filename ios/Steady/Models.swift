@@ -18,6 +18,7 @@ struct WorkoutSet: Codable, Identifiable, Hashable {
   var label: String
   var migrated: Bool? = nil
   var skipped: Bool? = nil
+  var place: String? = nil
 }
 
 struct SessionExercise: Codable, Identifiable, Hashable {
@@ -55,6 +56,7 @@ struct WorkoutSession: Codable, Identifiable, Hashable {
   var rampNote: String?
   var exercises: [SessionExercise]
   var glucose: WorkoutGlucose?
+  var place: String? = nil
 
   var isLocal: Bool { id.hasPrefix("local-") }
 
@@ -87,7 +89,21 @@ struct ProgramExercise: Codable, Identifiable, Hashable {
   var supersetOrder: Int? = nil
   var swaps: [NamedSwap]
   var lastWeightLb: Double?
+  var homeAlternate: HomeAlternate? = nil
   var id: String { exerciseId + "-\(programExerciseId)" }
+}
+
+struct HomeAlternate: Codable, Hashable {
+  var exerciseId: String
+  var name: String
+  var sets: Int
+  var repsLabel: String
+  var repCount: Double
+  var perSide: Bool
+  var detail: String?
+  var measure: String
+  var isCardio: Bool
+  var cardioMin: Double?
 }
 
 struct ProgramDay: Codable, Identifiable, Hashable {
@@ -110,6 +126,7 @@ struct DayPlan: Codable, Identifiable, Hashable {
   var suggested: Bool
   var doneWeekday: String?
   var sessionId: String?
+  var place: String? = nil
   var exercises: [DayExercise]
 }
 
@@ -117,6 +134,8 @@ struct DayExercise: Codable, Hashable {
   var name: String
   var detail: String
   var isCardio: Bool
+  var homeName: String? = nil
+  var homeDetail: String? = nil
 }
 
 struct WeekPlan: Codable {
@@ -168,6 +187,7 @@ struct TodaySuggestion: Codable, Hashable {
   var sessionId: String?
   var rampNote: String?
   var summary: String
+  var place: String? = nil
   var lines: [String]
   var completedToday: Bool = false
   var prCount: Int = 0
@@ -176,7 +196,7 @@ struct TodaySuggestion: Codable, Hashable {
   var glucose: WorkoutGlucose?
 
   enum CodingKeys: String, CodingKey {
-    case dayId, name, status, sessionId, rampNote, summary, lines
+    case dayId, name, status, sessionId, rampNote, summary, place, lines
     case completedToday, prCount, setCount, resultLine, glucose
   }
 
@@ -188,6 +208,7 @@ struct TodaySuggestion: Codable, Hashable {
     sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId)
     rampNote = try container.decodeIfPresent(String.self, forKey: .rampNote)
     summary = try container.decode(String.self, forKey: .summary)
+    place = try container.decodeIfPresent(String.self, forKey: .place)
     lines = try container.decodeIfPresent([String].self, forKey: .lines) ?? []
     completedToday = try container.decodeIfPresent(Bool.self, forKey: .completedToday) ?? false
     prCount = try container.decodeIfPresent(Int.self, forKey: .prCount) ?? 0
@@ -204,6 +225,7 @@ struct TodaySuggestion: Codable, Hashable {
     try container.encodeIfPresent(sessionId, forKey: .sessionId)
     try container.encodeIfPresent(rampNote, forKey: .rampNote)
     try container.encode(summary, forKey: .summary)
+    try container.encodeIfPresent(place, forKey: .place)
     try container.encode(lines, forKey: .lines)
     try container.encode(completedToday, forKey: .completedToday)
     try container.encode(prCount, forKey: .prCount)
@@ -437,6 +459,15 @@ struct ExerciseHistory: Codable, Identifiable {
   var chartLabel: String
   var series: [Point]
   var sessions: [Past]
+  var swaps: [SwapNote]? = nil
+
+  struct SwapNote: Codable, Hashable, Identifiable {
+    var date: String
+    var dateLabel: String
+    var fromName: String
+    var toName: String
+    var id: String { date + fromName + toName }
+  }
 
   struct Best: Codable {
     var label: String
@@ -456,6 +487,7 @@ struct ExerciseHistory: Codable, Identifiable {
     var dateLabel: String
     var workoutName: String
     var sets: [PastSet]
+    var place: String? = nil
     var id: String { sessionId + dateLabel }
   }
 

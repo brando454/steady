@@ -4,7 +4,7 @@ import { api, messageOf } from "../api";
 import type { GlucoseDTO, SessionDTO, SessionExerciseDTO, SetDTO } from "../../shared/types";
 import { commitFocusedSetDraft } from "../../shared/logic";
 import { exerciseBlocks, restSecondsForRound } from "../../shared/superset";
-import { setIsOpen } from "../../shared/live";
+import { laterOpenExercise, nextOpenSet, setIsOpen } from "../../shared/live";
 import { alignToTopOfMain, beginMainScrollHold, reassertMainScroll, rememberMainScroll, restoreArmed, revealCurrentSet, shouldRevealCurrentSet, useRestoreMainScroll } from "../scroll";
 import { WorkoutGlucoseView } from "../WorkoutGlucose";
 import { Back, Banner, Confirm, TrendArrow, useNav, useNow } from "../ui";
@@ -115,6 +115,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   const [session, setSession] = useState<SessionDTO | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [currentId, setCurrentId] = useState<string | null>(null);
+  const [workingId, setWorkingId] = useState<string | null>(null);
   const [glucose, setGlucose] = useState<GlucoseDTO | null>(null);
   const [flash, setFlash] = useState<string[]>([]);
   const [rest, setRest] = useState<Rest | null>(null);
@@ -144,7 +145,9 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
           }
         }
         setDrafts(next);
-        setCurrentId(firstUnlogged(data));
+        const first = firstUnlogged(data);
+        setCurrentId(first);
+        setWorkingId(findSet(data, first)?.exercise.id ?? null);
       })
       .catch((err) => {
         if (!stop) setError(messageOf(err));
@@ -221,6 +224,46 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   useRestoreMainScroll(sessionKey, Boolean(session) && glucoseReady);
 
   useEffect(() => {
+    const main = document.querySelector(".main");
+    if (!(main instanceof HTMLElement)) return;
+    let top = main.scrollTop;
+    let setId: string | null = null;
+    const place = () => {
+      if (!setId) return;
+      const node = document.querySelector(`[data-set="${CSS.escape(setId)}"]`);
+      if (!(node instanceof HTMLElement)) return;
+      const viewport = window.visualViewport;
+      const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+      main.scrollTop = top;
+      const box = node.getBoundingClientRect();
+      if (box.bottom > bottom - 16) main.scrollTop += box.bottom - (bottom - 16);
+      else if (box.top < 8) main.scrollTop -= 8 - box.top;
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement) || !input.dataset.setId) return;
+      setId = input.dataset.setId;
+      top = main.scrollTop;
+    };
+    const onFocusOut = () => {
+      const saved = top;
+      window.setTimeout(() => {
+        if (document.activeElement instanceof HTMLInputElement && document.activeElement.dataset.setId) return;
+        if (Math.abs(main.scrollTop - saved) > 24) main.scrollTop = saved;
+      }, 40);
+    };
+    const onViewport = () => window.requestAnimationFrame(place);
+    main.addEventListener("focusin", onFocusIn);
+    main.addEventListener("focusout", onFocusOut);
+    window.visualViewport?.addEventListener("resize", onViewport);
+    return () => {
+      main.removeEventListener("focusin", onFocusIn);
+      main.removeEventListener("focusout", onFocusOut);
+      window.visualViewport?.removeEventListener("resize", onViewport);
+    };
+  }, [sessionKey]);
+
+  useEffect(() => {
     return () => {
       if (patchTimer.current) window.clearTimeout(patchTimer.current);
     };
@@ -240,14 +283,26 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
     });
     const preferred = prefer ? findSet(next, prefer) : null;
     if (preferred && setIsOpen(preferred.exercise, preferred.set)) {
+      setWorkingId(preferred.exercise.id);
       setCurrentId(preferred.set.id);
       return;
     }
-    setCurrentId((current) => {
-      const found = findSet(next, current);
-      if (found && setIsOpen(found.exercise, found.set)) return current;
-      return firstUnlogged(next);
-    });
+    if (typeof prefer === "string" && prefer.startsWith("stay:")) {
+      const exerciseId = prefer.slice(5);
+      setWorkingId(exerciseId);
+      const exercise = next.exercises.find((item) => item.id === exerciseId);
+      setCurrentId(exercise ? nextOpenSet(exercise)?.id ?? null : null);
+      return;
+    }
+    const found = findSet(next, currentId);
+    if (found && setIsOpen(found.exercise, found.set)) {
+      setWorkingId(found.exercise.id);
+      setCurrentId(currentId);
+      return;
+    }
+    const first = firstUnlogged(next);
+    setWorkingId(findSet(next, first)?.exercise.id ?? null);
+    setCurrentId(first);
   }
 
   function changeDraft(exercise: SessionExerciseDTO, setId: string, next: Draft) {
@@ -341,7 +396,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
         buzzed.current = false;
         setRest({ ends: Date.now() + seconds * 1000 });
       }
-      remember(next);
+      remember(next, `stay:${current.exercise.id}`);
       navigator.vibrate?.(12);
       reassertMainScroll();
     } catch (err) {
@@ -476,6 +531,28 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
           </button>
         )}
       </div>
+      {!finished && (
+        <div className="mode-toggle" role="group" aria-label="Gym or home">
+          <button
+            type="button"
+            className={session.place === "home" ? "" : "on"}
+            onClick={() => {
+              void api<SessionDTO>(`/api/sessions/${session.id}/place`, { method: "POST", body: JSON.stringify({ place: "gym" }) }).then(remember).catch((err) => setError(messageOf(err)));
+            }}
+          >
+            Gym
+          </button>
+          <button
+            type="button"
+            className={session.place === "home" ? "on" : ""}
+            onClick={() => {
+              void api<SessionDTO>(`/api/sessions/${session.id}/place`, { method: "POST", body: JSON.stringify({ place: "home" }) }).then(remember).catch((err) => setError(messageOf(err)));
+            }}
+          >
+            Home
+          </button>
+        </div>
+      )}
       <div className="session-title">
         <div>
           <p className="quiet">{finished ? "Finished" : "In progress"}</p>
@@ -559,7 +636,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
           }
           const indexes = [...new Set(members.flatMap((exercise) => exercise.sets.map((set) => set.setIndex)))].sort((a, b) => a - b);
           return (
-            <section className="card superset-card" key={block.group} data-scroll-anchor={members[0]?.id}>
+            <section className={members.some((item) => item.id === workingId || item.sets.some((set) => set.id === currentId && !set.loggedAt)) ? "card superset-card working" : "card superset-card"} key={block.group} data-scroll-anchor={members[0]?.id}>
               <div className="ex-head">
                 <h2 className="ex-name ss-title">{block.title}</h2>
                 {!finished && (
@@ -622,6 +699,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
                   <div key={index} className={currentRound ? "ss-round now" : "ss-round"}>
                     <div className="set-label">
                       {roundSets.every((item) => item.set.loggedAt) ? `Set ${index} done` : `Set ${index}`}
+                      {currentRound ? <span className="up-next">Up next</span> : null}
                       {roundSets.some((item) => flash.includes(item.set.id)) ? <span className="pr fresh">New PR</span> : anyPr && roundSets.some((item) => item.set.isPr) ? <span className="pr">PR</span> : null}
                     </div>
                     {roundSets.map(({ exercise, set }) => {
@@ -641,7 +719,10 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
                       const row = drafts[set.id];
                       const locked = Boolean(set.loggedAt) || finished;
                       const select = () => {
-                        if (!locked) setCurrentId(set.id);
+                        if (!locked) {
+                          setWorkingId(exercise.id);
+                          setCurrentId(set.id);
+                        }
                       };
                       return (
                         <div key={set.id} data-set={set.id} className="ss-move">
@@ -743,7 +824,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
           );
         }
         return (
-        <section className="card" key={exercise.id} data-scroll-anchor={exercise.id}>
+        <section className={exercise.id === workingId || exercise.sets.some((set) => set.id === currentId && !set.loggedAt) ? "card working" : "card"} key={exercise.id} data-scroll-anchor={exercise.id}>
           <div className="ex-head">
             <div>
               <button
@@ -798,12 +879,16 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
             const row = drafts[set.id];
             const locked = Boolean(set.loggedAt) || finished;
             const select = () => {
-              if (!locked) setCurrentId(set.id);
+              if (!locked) {
+                setWorkingId(exercise.id);
+                setCurrentId(set.id);
+              }
             };
             return (
               <div key={set.id} data-set={set.id} className={set.id === currentId && !set.loggedAt ? "set-row now" : "set-row"}>
                 <button type="button" className="set-label" onClick={select}>
                   {set.loggedAt ? `Set ${set.setIndex} done` : `Set ${set.setIndex}`}
+                  {set.id === currentId && !set.loggedAt ? <span className="up-next">Up next</span> : null}
                   {flash.includes(set.id) ? <span className="pr fresh">New PR</span> : set.isPr ? <span className="pr">PR</span> : null}
                   {set.migrated ? <span className="migrated">Migrated</span> : null}
                 </button>
@@ -926,6 +1011,21 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
               onClick={() => void logCurrent()}
             >
               {current.exercise.isCardio ? "Log cardio" : `Log set ${current.set.setIndex}`}
+            </button>
+          ) : workingId && laterOpenExercise(session.exercises, workingId) ? (
+            <button
+              type="button"
+              className="primary dock-log"
+              onClick={() => {
+                const next = laterOpenExercise(session.exercises, workingId);
+                if (!next) return;
+                setWorkingId(next.exercise.id);
+                setCurrentId(next.set.id);
+                const node = document.querySelector(`[data-scroll-anchor="${CSS.escape(next.exercise.id)}"]`);
+                if (node instanceof HTMLElement) alignToTopOfMain(node);
+              }}
+            >
+              Next exercise
             </button>
           ) : (
             <button type="button" className="primary dock-log" onClick={() => setAsk("finish")}>

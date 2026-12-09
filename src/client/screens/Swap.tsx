@@ -8,6 +8,7 @@ export function SwapScreen({ sessionId, sxId }: { sessionId: string; sxId: strin
   const [session, setSession] = useState<SessionDTO | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [custom, setCustom] = useState("");
+  const [suggestions, setSuggestions] = useState<{ id: string; name: string; logged: boolean }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -24,6 +25,28 @@ export function SwapScreen({ sessionId, sxId }: { sessionId: string; sxId: strin
       stop = true;
     };
   }, [sessionId]);
+
+  useEffect(() => {
+    const query = custom.trim();
+    if (query.length < 2) {
+      setSuggestions([]);
+      return;
+    }
+    let stop = false;
+    const timer = window.setTimeout(() => {
+      api<{ suggestions: { id: string; name: string; logged: boolean }[] }>(`/api/exercises/suggest?q=${encodeURIComponent(query)}`)
+        .then((data) => {
+          if (!stop) setSuggestions(data.suggestions);
+        })
+        .catch(() => {
+          if (!stop) setSuggestions([]);
+        });
+    }, 180);
+    return () => {
+      stop = true;
+      window.clearTimeout(timer);
+    };
+  }, [custom]);
 
   const exercise = session?.exercises.find((item) => item.id === sxId);
 
@@ -73,6 +96,25 @@ export function SwapScreen({ sessionId, sxId }: { sessionId: string; sxId: strin
               </button>
             ))}
             <input value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="Or type any exercise" />
+            {custom.trim().length >= 2 && suggestions.length > 0 && (
+              <div className="suggest-list">
+                {suggestions.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="swap-opt"
+                    onClick={() => {
+                      setPicked(item.id);
+                      setCustom("");
+                      setSuggestions([]);
+                    }}
+                  >
+                    <strong>{item.name}</strong>
+                    {item.logged && <small className="quiet">Logged before</small>}
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
           <section className="card">
             <div className="split">

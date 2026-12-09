@@ -49,6 +49,10 @@ final class AppModel: ObservableObject {
   @Published var session: WorkoutSession?
   @Published var drafts: [String: SetDraft] = [:]
   @Published var currentSetId: String?
+  /// The exercise he is actually doing. Logging stays inside it.
+  @Published var workingExerciseId: String?
+  /// Set only when he taps Next exercise, so the screen does not move on its own.
+  @Published var pendingScroll: String?
   @Published var freshPr: Set<String> = []
   @Published var food: FoodDay?
   @Published var moveDay: MoveDay?
@@ -255,8 +259,16 @@ final class AppModel: ObservableObject {
     }
   }
 
-  func startDay(_ dayId: String) {
-    enqueue { await self.startDayNow(dayId) }
+  func startDay(_ dayId: String, place: String = "gym") {
+    enqueue { await self.startDayNow(dayId, place: place) }
+  }
+
+  func setPlace(_ id: String, _ place: String) {
+    if var current = session, current.id == id {
+      current.place = place
+      session = current
+    }
+    enqueue { await self.setPlaceNow(id, place) }
   }
 
   func openSession(_ id: String) {
@@ -514,11 +526,21 @@ final class AppModel: ObservableObject {
 
   func remember(key: String, anchor: String) { scrollAnchor[key] = anchor }
 
-  private func startDayNow(_ dayId: String) async {
+  private func setPlaceNow(_ id: String, _ place: String) async {
+    guard !id.hasPrefix("local-") else { return }
+    do {
+      let next = try await api.setPlace(id, place: place)
+      adopt(next, keepDrafts: true)
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  private func startDayNow(_ dayId: String, place: String = "gym") async {
     busy = true
     defer { busy = false }
     do {
-      let next = try await api.startSession(dayId: dayId)
+      let next = try await api.startSession(dayId: dayId, place: place)
       adopt(next, keepDrafts: false)
       tab = .workout
       workoutPath.append(WorkoutRoute.session(next.id))
@@ -586,6 +608,8 @@ final class AppModel: ObservableObject {
       return
     }
     let before = Set(session.exercises.flatMap { $0.sets.filter(\.isPr).map(\.id) })
+    stayOnExerciseId = current.exercise.id
+    defer { stayOnExerciseId = nil }
     let label = restLabel(current.exercise, session)
     let reps = ready.map { Double($0.2.reps) ?? $0.0.repCount }.min() ?? current.exercise.repCount
     let superset = ready.count > 1 || (current.exercise.supersetGroup?.isEmpty == false && ready.count >= 1 && !current.exercise.isCardio && supersetMembers(current.exercise, session).count > 1)
@@ -1244,7 +1268,19 @@ final class AppModel: ObservableObject {
     let currentExercise = session.exercises.first { $0.sets.contains { $0.id == currentSetId } }
     let currentSet = currentExercise?.sets.first { $0.id == currentSetId }
     let currentStillOpen = currentSet?.loggedAt == nil && currentSet?.skipped != true && currentExercise?.skipped != true
-    if !currentStillOpen { currentSetId = session.currentSet()?.set.id }
+    if let stay = stayOnExerciseId, let exercise = session.exercises.first(where: { $0.id == stay }) {
+      workingExerciseId = stay
+      currentSetId = exercise.sets.sorted { $0.setIndex < $1.setIndex }.first { $0.loggedAt == nil && $0.skipped != true }?.id
+    } else if !currentStillOpen {
+      if let next = session.currentSet() {
+        currentSetId = next.set.id
+        workingExerciseId = next.exercise.id
+      } else {
+        currentSetId = nil
+      }
+    } else if let currentExercise {
+      workingExerciseId = currentExercise.id
+    }
     if session.completedAt != nil {
       rest.stop()
       restEnds = nil
@@ -1254,6 +1290,8 @@ final class AppModel: ObservableObject {
   }
 
   private var holdLive = false
+  /// While a log is being applied, the next open set stays in this exercise.
+  private var stayOnExerciseId: String?
 
   private func markLogged(setId: String, draft: SetDraft, exercise: SessionExercise) {
     guard var session else { return }
@@ -1293,9 +1331,34 @@ final class AppModel: ObservableObject {
     }
   }
 
+  func selectSet(_ setId: String, exerciseId: String) {
+    currentSetId = setId
+    workingExerciseId = exerciseId
+  }
+
+  /// Moves to another exercise only after he asks. The open sets of the one he just finished stay put until then.
+  func moveOn() {
+    guard let session, let workingExerciseId else { return }
+    let ordered = session.exercises.sorted {
+      if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
+      return ($0.supersetOrder ?? 0) < ($1.supersetOrder ?? 0)
+    }
+    let index = ordered.firstIndex { $0.id == workingExerciseId } ?? -1
+    let rest = index < 0 ? ordered : Array(ordered.dropFirst(index + 1)) + Array(ordered.prefix(max(0, index)))
+    for exercise in rest where exercise.skipped != true {
+      if let set = exercise.sets.sorted(by: { $0.setIndex < $1.setIndex }).first(where: { $0.loggedAt == nil && $0.skipped != true }) {
+        self.workingExerciseId = exercise.id
+        currentSetId = set.id
+        pendingScroll = exercise.id
+        return
+      }
+    }
+  }
+
   private func currentPair() -> (exercise: SessionExercise, set: WorkoutSet)? {
     guard let session else { return nil }
     if let id = currentSetId, let pair = find(setId: id), pair.set.loggedAt == nil, pair.set.skipped != true, pair.exercise.skipped != true { return pair }
+    if workingExerciseId != nil { return nil }
     return session.currentSet()
   }
 

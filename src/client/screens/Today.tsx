@@ -75,13 +75,13 @@ export function TodayScreen() {
     };
   }, [today?.suggestion?.sessionId, today?.suggestion?.glucose?.inProgress]);
 
-  async function start(dayId: string) {
+  async function start(dayId: string, place: "gym" | "home") {
     setBusy(true);
     setError(null);
     try {
       const session = await api<SessionDTO>("/api/sessions", {
         method: "POST",
-        body: JSON.stringify({ dayId }),
+        body: JSON.stringify({ dayId, place }),
       });
       go(`/workout/session/${session.id}`);
     } catch (err) {
@@ -133,7 +133,7 @@ export function TodayScreen() {
             })}
           </ul>
           {suggestion.lines.length > 3 && <p className="quiet">+{suggestion.lines.length - 3} more. {suggestion.summary}</p>}
-          <button type="button" className="primary" disabled={busy} onClick={() => start(suggestion.dayId)}>
+          <button type="button" className="primary" disabled={busy} onClick={() => start(suggestion.dayId, suggestion.place === "home" ? "home" : "gym")}>
             {startLabel}
           </button>
         </section>

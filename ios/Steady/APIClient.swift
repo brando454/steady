@@ -49,8 +49,16 @@ final class APIClient {
   func settings() async throws -> Settings { try await send("GET", "/api/settings") }
   func saveSettings(_ body: [String: AnyEncodable]) async throws -> Settings { try await send("PUT", "/api/settings", body: body) }
   func clearSamples() async throws { let _: OkResponse = try await send("POST", "/api/samples/clear") }
-  func startSession(dayId: String) async throws -> WorkoutSession {
-    try await send("POST", "/api/sessions", body: ["dayId": AnyEncodable(dayId)])
+  func startSession(dayId: String, place: String = "gym") async throws -> WorkoutSession {
+    try await send("POST", "/api/sessions", body: ["dayId": AnyEncodable(dayId), "place": AnyEncodable(place)])
+  }
+  func setPlace(_ id: String, place: String) async throws -> WorkoutSession {
+    try await send("POST", "/api/sessions/\(enc(id))/place", body: ["place": AnyEncodable(place)])
+  }
+  func suggestExercises(_ query: String) async throws -> [NamedSwap] {
+    struct Body: Decodable { var suggestions: [NamedSwap] }
+    let body: Body = try await send("GET", "/api/exercises/suggest?q=\(enc(query))")
+    return body.suggestions
   }
   func session(_ id: String) async throws -> WorkoutSession { try await send("GET", "/api/sessions/\(enc(id))") }
   func finish(_ id: String) async throws -> WorkoutSession { try await send("POST", "/api/sessions/\(enc(id))/finish") }

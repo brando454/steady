@@ -47,6 +47,8 @@ import {
   saveSettings,
   saveWeight,
   startSession,
+  setSessionPlace,
+  suggestExercises,
   swapExercise,
   updatePlannedSet,
 } from "./data";
@@ -207,8 +209,10 @@ export function createApp(passcode: string) {
   app.post("/api/sessions", asyncRoute(async (req, res) => {
     const dayId = typeof req.body?.dayId === "string" ? req.body.dayId : "";
     if (!dayId) throw new HttpError(400, "Pick a day");
-    res.json(await startSession(dayId));
+    const place = req.body?.place === "home" ? "home" : "gym";
+    res.json(await startSession(dayId, place));
   }));
+  app.post("/api/sessions/:id/place", asyncRoute(async (req, res) => res.json(await setSessionPlace(req.params.id, req.body?.place))));
   app.get("/api/sessions/:id", asyncRoute(async (req, res) => {
     const session = await getSession(req.params.id);
     if (!session) throw new HttpError(404, "Workout not found");
@@ -240,6 +244,7 @@ export function createApp(passcode: string) {
   app.post("/api/sessions/:id/rounds/remove", asyncRoute(async (req, res) => res.json(await removeRound(req.params.id, req.body ?? {}))));
   app.delete("/api/sets/:id", asyncRoute(async (req, res) => res.json(await deleteSet(req.params.id))));
 
+  app.get("/api/exercises/suggest", asyncRoute(async (req, res) => res.json(await suggestExercises(req.query.q))));
   app.get("/api/history", asyncRoute(async (_req, res) => res.json(await listHistory())));
   app.get("/api/exercises/:id/history", asyncRoute(async (req, res) => res.json(await exerciseHistory(req.params.id))));
 

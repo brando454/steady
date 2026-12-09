@@ -28,6 +28,8 @@ import {
   type Perf,
   type Ramp,
 } from "../shared/logic";
+import { nearDuplicate, normalizeName, rankNames } from "../shared/match";
+import { homeExerciseId } from "../shared/home";
 import {
   addDays,
   civilDate,
@@ -46,6 +48,7 @@ import type {
   ExerciseHistoryDTO,
   FavoriteDTO,
   FoodDayDTO,
+  HomeAlternateDTO,
   HistoryItem,
   MealDTO,
   SessionDTO,
@@ -98,20 +101,59 @@ type SlotRow = {
   muscles: string;
   superset_group: string | null;
   superset_order: number | null;
+  home_exercise_id?: string | null;
+  home_name?: string | null;
+  home_sets?: number | null;
+  home_reps_label?: string | null;
+  home_rep_count?: number | null;
+  home_per_side?: boolean | null;
+  home_notes?: string | null;
+  home_measure?: string | null;
+  home_is_cardio?: boolean | null;
+  home_cardio_min?: number | null;
 };
 
+const SLOT_SQL = `SELECT pe.*, e.name, e.pattern_key, e.pattern_label, e.muscles, h.name AS home_name
+  FROM program_exercises pe
+  JOIN exercises e ON e.id = pe.exercise_id
+  LEFT JOIN exercises h ON h.id = pe.home_exercise_id`;
+
+function homeOf(slot: SlotRow): HomeAlternateDTO | null {
+  if (!slot.home_exercise_id || !slot.home_name) return null;
+  return {
+    exerciseId: slot.home_exercise_id,
+    name: slot.home_name,
+    sets: slot.home_sets ?? slot.sets,
+    repsLabel: slot.home_reps_label ?? slot.reps_label,
+    repCount: slot.home_rep_count ?? slot.rep_count,
+    perSide: Boolean(slot.home_per_side),
+    detail: slot.home_notes ?? null,
+    measure: slot.home_measure ?? slot.measure,
+    isCardio: Boolean(slot.home_is_cardio),
+    cardioMin: slot.home_cardio_min ?? null,
+  };
+}
+
 function slotPreview(slots: SlotRow[]): Groupable[] {
-  return slots.map((slot) => ({
-    id: slot.id,
-    name: slot.name,
-    sets: slot.sets,
-    repsLabel: slot.reps_label,
-    isCardio: slot.is_cardio,
-    notes: slot.notes,
-    supersetGroup: slot.superset_group,
-    supersetOrder: slot.superset_order,
-    sortOrder: slot.sort_order,
-  }));
+  return slots.map((slot) => {
+    const home = homeOf(slot);
+    return {
+      id: slot.id,
+      name: slot.name,
+      sets: slot.sets,
+      repsLabel: slot.reps_label,
+      isCardio: slot.is_cardio,
+      notes: slot.notes,
+      supersetGroup: slot.superset_group,
+      supersetOrder: slot.superset_order,
+      sortOrder: slot.sort_order,
+      homeName: home?.name ?? null,
+      homeSets: home?.sets ?? null,
+      homeRepsLabel: home?.repsLabel ?? null,
+      homeNotes: home?.detail ?? null,
+      homeIsCardio: home?.isCardio ?? null,
+    };
+  });
 }
 
 function asRamp(value: Ramp | string): Ramp {
@@ -279,7 +321,7 @@ async function mealsWithGlucose(date: string, withPhoto = true): Promise<MealDTO
 }
 
 type DayRow = { id: string; name: string; summary: string; sort_order: number };
-type SessionMarkRow = { id: string; day_id: string; week_start: string; completed_at: Date | null; started_at: Date };
+type SessionMarkRow = { id: string; day_id: string; week_start: string; completed_at: Date | null; started_at: Date; place?: string | null };
 
 export async function getWeek(): Promise<WeekDTO> {
   const today = civilDate(new Date());
@@ -289,14 +331,11 @@ export async function getWeek(): Promise<WeekDTO> {
   const days = await rows<DayRow>(pool, "SELECT id, name, summary, sort_order FROM program_days ORDER BY sort_order");
   const slots = await rows<SlotRow>(
     pool,
-    `SELECT pe.*, e.name, e.pattern_key, e.pattern_label, e.muscles
-     FROM program_exercises pe
-     JOIN exercises e ON e.id = pe.exercise_id
-     ORDER BY pe.sort_order`,
+    `${SLOT_SQL} ORDER BY pe.sort_order`,
   );
   const sessions = await rows<SessionMarkRow>(
     pool,
-    "SELECT id, day_id, week_start, completed_at, started_at FROM sessions WHERE week_start = $1 AND deleted_at IS NULL",
+    "SELECT id, day_id, week_start, completed_at, started_at, place FROM sessions WHERE week_start = $1 AND deleted_at IS NULL",
     [weekStart],
   );
   const statuses = weekDayStatuses(
@@ -324,6 +363,7 @@ export async function getWeek(): Promise<WeekDTO> {
       suggested: day.id === suggested,
       doneWeekday: finished?.completed_at ? weekdayShort(civilDate(finished.completed_at)) : null,
       sessionId: active?.id ?? null,
+      place: active?.place === "home" ? "home" : active ? "gym" : null,
       exercises: programPreview(slotPreview(slots.filter((slot) => slot.day_id === day.id))),
     };
   });
@@ -342,10 +382,7 @@ export async function getProgram(): Promise<ProgramDTO> {
   const days = await rows<DayRow>(pool, "SELECT id, name, summary, sort_order FROM program_days ORDER BY sort_order");
   const slots = await rows<SlotRow>(
     pool,
-    `SELECT pe.*, e.name, e.pattern_key, e.pattern_label, e.muscles
-     FROM program_exercises pe
-     JOIN exercises e ON e.id = pe.exercise_id
-     ORDER BY pe.day_id, pe.sort_order`,
+    `${SLOT_SQL} ORDER BY pe.day_id, pe.sort_order`,
   );
   const exerciseIds = [...new Set(slots.map((slot) => slot.exercise_id))];
   const history = await loggedSets(pool, exerciseIds);
@@ -400,6 +437,7 @@ export async function getProgram(): Promise<ProgramDTO> {
             lastTime: copy.lastTime === "—" ? null : copy.lastTime,
             lastReps: copy.lastReps,
             lastSessionWeightLb: copy.lastSessionWeightLb,
+            homeAlternate: homeOf(slot),
           };
         }),
     })),
@@ -459,9 +497,7 @@ export async function nextWorkoutTargets(asOf: string): Promise<NextWorkoutTarge
   const open = choice.wrapped ? undefined : sessions.find((session) => session.day_id === day.id && !session.completed_at);
   const slots = await rows<SlotRow>(
     pool,
-    `SELECT pe.*, e.name, e.pattern_key, e.pattern_label, e.muscles
-     FROM program_exercises pe JOIN exercises e ON e.id = pe.exercise_id
-     WHERE pe.day_id = $1 ORDER BY pe.sort_order`,
+    `${SLOT_SQL} WHERE pe.day_id = $1 ORDER BY pe.sort_order`,
     [day.id],
   );
   const history = await loggedSets(pool, slots.map((slot) => slot.exercise_id));
@@ -565,9 +601,7 @@ export async function getToday(): Promise<TodayDTO> {
     selected && focus && !focus.completedToday
       ? await rows<SlotRow>(
           pool,
-          `SELECT pe.*, e.name, e.pattern_key, e.pattern_label, e.muscles
-           FROM program_exercises pe JOIN exercises e ON e.id = pe.exercise_id
-           WHERE pe.day_id = $1 ORDER BY pe.sort_order`,
+          `${SLOT_SQL} WHERE pe.day_id = $1 ORDER BY pe.sort_order`,
           [selected.id],
         )
       : [];
@@ -615,6 +649,7 @@ export async function getToday(): Promise<TodayDTO> {
           sessionId: focus.completedToday ? focus.sessionId : selected.sessionId,
           rampNote: focus.completedToday ? null : week.rampNote,
           summary: selected.summary,
+          place: selected.place ?? "gym",
           lines: programPreview(slotPreview(slots)).map((line) =>
             line.isCardio ? prescriptionLine(line.name, 1, line.detail, true, line.detail) : `${line.name} · ${line.detail}`,
           ),
@@ -662,6 +697,7 @@ type SetRow = {
   migrated?: boolean;
   skipped?: boolean;
   skip_source?: string | null;
+  place?: string | null;
 };
 type SxRow = Omit<SlotRow, "id" | "day_id"> & {
   id: string;
@@ -759,7 +795,8 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
     completed_at: Date | null;
     week_start: string;
     glucose_summary: unknown;
-  }>(pool, "SELECT id, day_id, name, started_at, completed_at, week_start, glucose_summary FROM sessions WHERE id = $1 AND deleted_at IS NULL", [id]);
+    place: string | null;
+  }>(pool, "SELECT id, day_id, name, started_at, completed_at, week_start, glucose_summary, place FROM sessions WHERE id = $1 AND deleted_at IS NULL", [id]);
   const session = sessions[0];
   if (!session) return null;
   const exercises = await rows<SxRow>(
@@ -829,6 +866,7 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
         label: setLabel(set, exercise),
         migrated: Boolean(set.migrated),
         skipped: Boolean(set.skipped),
+        place: set.place === "home" || set.place === "gym" ? set.place : null,
       }));
     return {
       id: exercise.id,
@@ -864,6 +902,7 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
     weekStart: dateOnly(session.week_start),
     rampNote: rampForDate(settings.ramp, civilDate(session.started_at))?.note ?? null,
     exercises: dtoExercises,
+    place: session.place === "home" ? "home" : "gym",
     glucose: await glucoseForSession({
       id: session.id,
       startedAt: session.started_at,
@@ -906,7 +945,7 @@ async function recomputePrs(client: Queryable, exerciseId: string): Promise<void
   }
 }
 
-export async function startSession(dayId: string): Promise<SessionDTO> {
+export async function startSession(dayId: string, place: "gym" | "home" = "gym"): Promise<SessionDTO> {
   const weekStart = weekStartCivil(civilDate(new Date()));
   const id = await tx(async (client) => {
     const existing = await rows<{ id: string }>(
@@ -916,21 +955,22 @@ export async function startSession(dayId: string): Promise<SessionDTO> {
        ORDER BY started_at DESC LIMIT 1`,
       [dayId, weekStart],
     );
-    if (existing[0]) return existing[0].id;
+    if (existing[0]) {
+      await applySessionPlace(client, existing[0].id, place);
+      return existing[0].id;
+    }
     const day = await rows<{ name: string }>(client, "SELECT name FROM program_days WHERE id = $1", [dayId]);
     if (!day[0]) throw new HttpError(404, "That day isn't in the program");
     const slots = await rows<SlotRow>(
       client,
-      `SELECT pe.*, e.name, e.pattern_key, e.pattern_label, e.muscles
-       FROM program_exercises pe JOIN exercises e ON e.id = pe.exercise_id
-       WHERE pe.day_id = $1 ORDER BY pe.sort_order`,
+      `${SLOT_SQL} WHERE pe.day_id = $1 ORDER BY pe.sort_order`,
       [dayId],
     );
     const sessionId = randomUUID();
     const history = await loggedSets(client, slots.map((slot) => slot.exercise_id));
     const stamped = stampHistory(history);
     await client.query(
-      "INSERT INTO sessions (id, day_id, name, started_at, week_start, sample) VALUES ($1, $2, $3, now(), $4, false)",
+      "INSERT INTO sessions (id, day_id, name, started_at, week_start, sample, place) VALUES ($1, $2, $3, now(), $4, false, 'gym')",
       [sessionId, dayId, day[0].name, weekStart],
     );
     for (const slot of slots) {
@@ -976,9 +1016,165 @@ export async function startSession(dayId: string): Promise<SessionDTO> {
         );
       }
     }
+    if (place === "home") await applySessionPlace(client, sessionId, "home");
     return sessionId;
   });
   return requireSession(id);
+}
+
+type GymSnap = {
+  exerciseId: string;
+  name: string;
+  sets: number;
+  repsLabel: string;
+  repCount: number;
+  perSide: boolean;
+  notes: string | null;
+  measure: string;
+  isCardio: boolean;
+  cardioMin: number | null;
+};
+
+function asSnap(value: unknown): GymSnap | null {
+  const raw = typeof value === "string" ? (JSON.parse(value) as unknown) : value;
+  if (!raw || typeof raw !== "object") return null;
+  const snap = raw as GymSnap;
+  if (!snap.exerciseId || !snap.name) return null;
+  return snap;
+}
+
+async function rewriteOpenExercise(client: Queryable, sxId: string, next: GymSnap): Promise<void> {
+  const logged = await rows<{ n: number }>(
+    client,
+    "SELECT COUNT(*)::int AS n FROM sets WHERE session_exercise_id = $1 AND logged_at IS NOT NULL",
+    [sxId],
+  );
+  if (Number(logged[0]?.n ?? 0) > 0) return;
+  await client.query(
+    `UPDATE session_exercises
+     SET exercise_id = $1, name = $2, sets = $3, reps_label = $4, rep_count = $5, per_side = $6, notes = $7,
+         measure = $8, is_cardio = $9, cardio_min = $10
+     WHERE id = $11`,
+    [next.exerciseId, next.name, next.sets, next.repsLabel, next.repCount, next.perSide, next.notes, next.measure, next.isCardio, next.cardioMin, sxId],
+  );
+  await client.query("DELETE FROM sets WHERE session_exercise_id = $1 AND logged_at IS NULL", [sxId]);
+  const history = await loggedSets(client, [next.exerciseId]);
+  const weight = next.isCardio ? null : latestLoggedWeight(stampHistory(history), next.exerciseId);
+  for (let index = 1; index <= next.sets; index += 1) {
+    await client.query(
+      `INSERT INTO sets (id, session_exercise_id, exercise_id, set_index, weight_lb, reps, note, is_pr)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,false)`,
+      [randomUUID(), sxId, next.exerciseId, index, next.isCardio ? null : weight, next.isCardio ? null : next.repCount, next.isCardio ? next.notes : null],
+    );
+  }
+}
+
+async function applySessionPlace(client: Queryable, sessionId: string, place: "gym" | "home"): Promise<void> {
+  const open = await rows<{ completed_at: Date | null; place: string | null }>(
+    client,
+    "SELECT completed_at, place FROM sessions WHERE id = $1 AND deleted_at IS NULL",
+    [sessionId],
+  );
+  if (!open[0]) throw new HttpError(404, "Workout not found");
+  if (open[0].completed_at) throw new HttpError(400, "This workout is already finished");
+  if ((open[0].place === "home" ? "home" : "gym") === place) return;
+  await client.query("UPDATE sessions SET place = $1 WHERE id = $2", [place, sessionId]);
+  const exercises = await rows<{
+    id: string;
+    exercise_id: string;
+    name: string;
+    sets: number;
+    reps_label: string;
+    rep_count: number;
+    per_side: boolean;
+    notes: string | null;
+    measure: string;
+    is_cardio: boolean;
+    cardio_min: number | null;
+    program_exercise_id: number | null;
+    gym_snapshot: GymSnap | string | null;
+  }>(
+    client,
+    `SELECT id, exercise_id, name, sets, reps_label, rep_count, per_side, notes, measure, is_cardio, cardio_min,
+            program_exercise_id, gym_snapshot
+     FROM session_exercises WHERE session_id = $1`,
+    [sessionId],
+  );
+  for (const exercise of exercises) {
+    const logged = await rows<{ n: number }>(
+      client,
+      "SELECT COUNT(*)::int AS n FROM sets WHERE session_exercise_id = $1 AND logged_at IS NOT NULL",
+      [exercise.id],
+    );
+    if (Number(logged[0]?.n ?? 0) > 0) continue;
+    const snap = asSnap(exercise.gym_snapshot);
+    if (place === "gym") {
+      if (!snap) continue;
+      await rewriteOpenExercise(client, exercise.id, snap);
+      await client.query("UPDATE session_exercises SET gym_snapshot = NULL WHERE id = $1", [exercise.id]);
+      continue;
+    }
+    if (!exercise.program_exercise_id) continue;
+    const home = await rows<{
+      home_exercise_id: string;
+      name: string;
+      home_sets: number | null;
+      home_reps_label: string | null;
+      home_rep_count: number | null;
+      home_per_side: boolean | null;
+      home_notes: string | null;
+      home_measure: string | null;
+      home_is_cardio: boolean | null;
+      home_cardio_min: number | null;
+    }>(
+      client,
+      `SELECT pe.home_exercise_id, h.name, pe.home_sets, pe.home_reps_label, pe.home_rep_count, pe.home_per_side,
+              pe.home_notes, pe.home_measure, pe.home_is_cardio, pe.home_cardio_min
+       FROM program_exercises pe
+       JOIN exercises h ON h.id = pe.home_exercise_id
+       WHERE pe.id = $1`,
+      [exercise.program_exercise_id],
+    );
+    const alt = home[0];
+    if (!alt?.home_exercise_id) continue;
+    if (!snap) {
+      await client.query("UPDATE session_exercises SET gym_snapshot = $1::jsonb WHERE id = $2", [
+        JSON.stringify({
+          exerciseId: exercise.exercise_id,
+          name: exercise.name,
+          sets: exercise.sets,
+          repsLabel: exercise.reps_label,
+          repCount: exercise.rep_count,
+          perSide: exercise.per_side,
+          notes: exercise.notes,
+          measure: exercise.measure,
+          isCardio: exercise.is_cardio,
+          cardioMin: exercise.cardio_min,
+        }),
+        exercise.id,
+      ]);
+    }
+    await rewriteOpenExercise(client, exercise.id, {
+      exerciseId: alt.home_exercise_id,
+      name: alt.name,
+      sets: alt.home_sets ?? exercise.sets,
+      repsLabel: alt.home_reps_label ?? exercise.reps_label,
+      repCount: alt.home_rep_count ?? exercise.rep_count,
+      perSide: Boolean(alt.home_per_side),
+      notes: alt.home_notes,
+      measure: alt.home_measure ?? exercise.measure,
+      isCardio: Boolean(alt.home_is_cardio),
+      cardioMin: alt.home_cardio_min,
+    });
+  }
+}
+
+export async function setSessionPlace(sessionId: string, place: unknown): Promise<SessionDTO> {
+  if (place !== "gym" && place !== "home") throw new HttpError(400, "Choose gym or home");
+  await tx(async (client) => {
+    await applySessionPlace(client, sessionId, place);
+  });
+  return requireSession(sessionId);
 }
 
 async function openSet(client: Queryable, setId: string) {
@@ -1039,8 +1235,10 @@ export async function logSet(setId: string, body: Record<string, unknown>): Prom
       if (minutes <= 0) throw new HttpError(400, "Enter the minutes");
       const note = cleanText(typeof body.note === "string" ? body.note : "", "Note", 2000, false);
       await client.query(
-        "UPDATE sets SET duration_sec = $1, note = $2, exercise_id = $3, logged_at = now(), is_pr = false, pr_kind = NULL WHERE id = $4",
-        [Math.round(minutes * 60), note || null, set.exercise_id, setId],
+        `UPDATE sets SET duration_sec = $1, note = $2, exercise_id = $3, logged_at = now(), is_pr = false, pr_kind = NULL,
+         place = (SELECT place FROM sessions WHERE id = $4)
+         WHERE id = $5`,
+        [Math.round(minutes * 60), note || null, set.exercise_id, set.session_id, setId],
       );
     } else {
       const weight = optionalNumber(body.weightLb, "Weight", 2000);
@@ -1048,8 +1246,10 @@ export async function logSet(setId: string, body: Record<string, unknown>): Prom
       if (weight == null) throw new HttpError(400, "Enter the weight");
       if (reps <= 0) throw new HttpError(400, "Enter the reps");
       await client.query(
-        "UPDATE sets SET weight_lb = $1, reps = $2, exercise_id = $3, logged_at = now() WHERE id = $4",
-        [weight, reps, set.exercise_id, setId],
+        `UPDATE sets SET weight_lb = $1, reps = $2, exercise_id = $3, logged_at = now(),
+         place = (SELECT place FROM sessions WHERE id = $4)
+         WHERE id = $5`,
+        [weight, reps, set.exercise_id, set.session_id, setId],
       );
       await recomputePrs(client, set.exercise_id);
     }
@@ -1094,8 +1294,10 @@ export async function logRound(sessionId: string, body: Record<string, unknown>)
       if (weight == null) throw new HttpError(400, "Enter the weight");
       if (reps <= 0) throw new HttpError(400, "Enter the reps");
       await client.query(
-        "UPDATE sets SET weight_lb = $1, reps = $2, exercise_id = $3, logged_at = now() WHERE id = $4",
-        [weight, reps, set.exercise_id, setId],
+        `UPDATE sets SET weight_lb = $1, reps = $2, exercise_id = $3, logged_at = now(),
+         place = (SELECT place FROM sessions WHERE id = $4)
+         WHERE id = $5`,
+        [weight, reps, set.exercise_id, set.session_id, setId],
       );
       exerciseIds.add(set.exercise_id);
     }
@@ -1303,14 +1505,18 @@ export async function swapExercise(sessionId: string, body: Record<string, unkno
     let nextId = typeof body.exerciseId === "string" ? body.exerciseId : "";
     const custom = typeof body.customName === "string" ? body.customName.trim() : "";
     if (custom) {
-      const named = await rows<{ id: string; is_cardio: boolean }>(
-        client,
-        "SELECT id, is_cardio FROM exercises WHERE lower(name) = lower($1) LIMIT 1",
-        [custom.slice(0, 80)],
-      );
-      if (named[0]) {
-        if (named[0].is_cardio) throw new HttpError(400, "Pick a lifting exercise");
-        nextId = named[0].id;
+      const catalog = await rows<{ id: string; name: string; is_cardio: boolean }>(client, "SELECT id, name, is_cardio FROM exercises");
+      const exact = catalog.find((item) => normalizeName(item.name) === normalizeName(custom.slice(0, 80)));
+      const ranked = rankNames(custom, catalog.filter((item) => !item.is_cardio));
+      const close = exact ?? nearDuplicate(ranked);
+      if (close === "tie") {
+        const names = ranked.filter((item) => item.score >= 84).slice(0, 3).map((item) => item.name);
+        throw new HttpError(409, `That looks like ${names.join(", ")}. Pick one.`);
+      }
+      const chosen = close && "id" in close ? catalog.find((item) => item.id === close.id) : undefined;
+      if (chosen) {
+        if (chosen.is_cardio) throw new HttpError(400, "Pick a lifting exercise");
+        nextId = chosen.id;
       } else {
         nextId = slugId(custom);
         await client.query(
@@ -1389,8 +1595,33 @@ export async function swapExercise(sessionId: string, body: Record<string, unkno
     if (scope === "default" && exercise.program_exercise_id) {
       await client.query("UPDATE program_exercises SET exercise_id = $1 WHERE id = $2", [nextId, exercise.program_exercise_id]);
     }
+    if (nextId !== exercise.exercise_id) {
+      await client.query(
+        `INSERT INTO exercise_swaps (id, session_id, from_exercise_id, to_exercise_id, from_name, to_name, session_date)
+         VALUES ($1,$2,$3,$4,$5,$6,(SELECT (started_at AT TIME ZONE 'America/Boise')::date FROM sessions WHERE id = $2))`,
+        [randomUUID(), sessionId, exercise.exercise_id, nextId, exercise.name, next[0].name],
+      );
+    }
   });
   return requireSession(sessionId);
+}
+
+export async function suggestExercises(query: unknown): Promise<{ suggestions: { id: string; name: string; logged: boolean }[] }> {
+  const text = typeof query === "string" ? query.trim() : "";
+  if (text.length < 1) return { suggestions: [] };
+  const catalog = await rows<{ id: string; name: string; is_cardio: boolean }>(pool, "SELECT id, name, is_cardio FROM exercises ORDER BY name");
+  const logged = await rows<{ exercise_id: string }>(
+    pool,
+    `SELECT DISTINCT s.exercise_id
+     FROM sets s
+     JOIN session_exercises sx ON sx.id = s.session_exercise_id
+     JOIN sessions sess ON sess.id = sx.session_id
+     WHERE s.logged_at IS NOT NULL AND sess.deleted_at IS NULL`,
+  );
+  const loggedIds = new Set(logged.map((row) => row.exercise_id));
+  const ranked = rankNames(text, catalog.filter((item) => !item.is_cardio)).slice(0, 8);
+  ranked.sort((a, b) => b.score - a.score || Number(loggedIds.has(b.id)) - Number(loggedIds.has(a.id)) || a.name.localeCompare(b.name));
+  return { suggestions: ranked.map((item) => ({ id: item.id, name: item.name, logged: loggedIds.has(item.id) })) };
 }
 
 async function exerciseScope(client: Queryable, sessionId: string, sxId: string, pair: boolean) {
@@ -1565,13 +1796,14 @@ export async function exerciseHistory(exerciseId: string): Promise<ExerciseHisto
     is_pr: boolean;
     duration_sec: number | null;
     migrated: boolean;
+    place: string | null;
     per_side: boolean;
     session_id: string;
     workout_name: string;
     started_at: Date;
   }>(
     pool,
-    `SELECT s.weight_lb, s.reps, s.logged_at, s.is_pr, s.duration_sec, s.migrated, sx.per_side, sx.session_id,
+    `SELECT s.weight_lb, s.reps, s.logged_at, s.is_pr, s.duration_sec, s.migrated, s.place, sx.per_side, sx.session_id,
             sess.name AS workout_name, sess.started_at
      FROM sets s
      JOIN session_exercises sx ON sx.id = s.session_exercise_id
@@ -1590,11 +1822,13 @@ export async function exerciseHistory(exerciseId: string): Promise<ExerciseHisto
   const sessionList = [...grouped.entries()].map(([sessionId, sets]) => {
     const top = bestSet(sets.map((set) => ({ ...set, weightLb: num(set.weight_lb), reps: num(set.reps) })));
     const date = civilDate(sets[0].started_at);
+    const places = new Set(sets.map((set) => set.place).filter((place) => place === "gym" || place === "home"));
     return {
       sessionId,
       date,
       dateLabel: longCivil(date),
       workoutName: sets[0].workout_name,
+      place: places.size === 1 ? ([...places][0] as "gym" | "home") : null,
       top,
       sets: sets.map((set) => ({
         label: exercise.measure === "cardio"
@@ -1621,6 +1855,15 @@ export async function exerciseHistory(exerciseId: string): Promise<ExerciseHisto
     ? logged.find((row) => num(row.weight_lb) === best.weightLb && num(row.reps) === best.reps)
     : undefined;
   const e1 = best && (best.weightLb ?? 0) > 0 && best.reps ? Math.round(best.weightLb! * (best.reps <= 1 ? 1 : 1 + best.reps / 30)) : null;
+  const swaps = await rows<{ session_date: string | Date; from_name: string; to_name: string }>(
+    pool,
+    `SELECT session_date, from_name, to_name
+     FROM exercise_swaps
+     WHERE from_exercise_id = $1 OR to_exercise_id = $1
+     ORDER BY session_date DESC, created_at DESC
+     LIMIT 12`,
+    [exerciseId],
+  );
   return {
     id: exercise.id,
     name: exercise.name,
@@ -1635,6 +1878,10 @@ export async function exerciseHistory(exerciseId: string): Promise<ExerciseHisto
     chartLabel: loaded ? "Top set (lb)" : "Top set (reps)",
     series,
     sessions: recent,
+    swaps: swaps.map((swap) => {
+      const date = dateOnly(swap.session_date);
+      return { date, dateLabel: longCivil(date), fromName: swap.from_name, toName: swap.to_name };
+    }),
   };
 }
 

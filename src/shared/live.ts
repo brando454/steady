@@ -84,6 +84,29 @@ function ordered(exercises: LiveExercise[]): LiveExercise[] {
   return [...exercises].sort((a, b) => a.sortOrder - b.sortOrder || (a.supersetOrder ?? 0) - (b.supersetOrder ?? 0));
 }
 
+/** The next set still to log in this exercise. Skipped sets are not next. */
+export function nextOpenSet<T extends { skipped: boolean; sets: { id: string; setIndex: number; loggedAt: string | null; skipped: boolean }[] }>(
+  exercise: T,
+): T["sets"][number] | null {
+  if (exercise.skipped) return null;
+  return [...exercise.sets].sort((a, b) => a.setIndex - b.setIndex).find((item) => setIsOpen(exercise, item)) ?? null;
+}
+
+/** The next exercise with an open set, after this one. Does not include the exercise itself. */
+export function laterOpenExercise<T extends { id: string; sortOrder: number; supersetOrder?: number | null; skipped: boolean; sets: { id: string; setIndex: number; loggedAt: string | null; skipped: boolean }[] }>(
+  exercises: T[],
+  exerciseId: string,
+): { exercise: T; set: T["sets"][number] } | null {
+  const list = [...exercises].sort((a, b) => a.sortOrder - b.sortOrder || (a.supersetOrder ?? 0) - (b.supersetOrder ?? 0));
+  const index = list.findIndex((item) => item.id === exerciseId);
+  const rest = index < 0 ? list : [...list.slice(index + 1), ...list.slice(0, index)];
+  for (const exercise of rest) {
+    const set = nextOpenSet(exercise);
+    if (set) return { exercise, set };
+  }
+  return null;
+}
+
 export function nextOpen(exercises: LiveExercise[]): { exercise: LiveExercise; set: LiveSet } | null {
   for (const exercise of ordered(exercises)) {
     if (exercise.skipped) continue;

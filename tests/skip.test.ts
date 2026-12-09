@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { completedSetCount, liveLine, setIsOpen, targetPhrase, type LiveExercise } from "../src/shared/live";
+import { completedSetCount, laterOpenExercise, liveLine, nextOpenSet, setIsOpen, targetPhrase, type LiveExercise } from "../src/shared/live";
 
 const press: LiveExercise = {
   name: "Overhead press",
@@ -70,4 +70,33 @@ test("a superset round names both movements and a skipped movement drops out", (
   const oneSide = liveLine([curl, { ...push, skipped: true }]);
   assert.equal(oneSide?.headline, "DB curl · Set 1 of 3 · 30 lb × 12");
   assert.equal(liveLine([{ ...curl, skipped: true }, { ...push, skipped: true }]), null);
+});
+
+test("logging stays on the exercise he is doing", () => {
+  const squat: LiveExercise = {
+    ...press,
+    name: "Back squat",
+    sortOrder: 0,
+    sets: [{ id: "q1", setIndex: 1, skipped: false, loggedAt: null, weightLb: 185, reps: 5 }],
+  };
+  const bench: LiveExercise = {
+    ...press,
+    name: "Bench",
+    sortOrder: 1,
+    sets: [
+      { id: "b1", setIndex: 1, skipped: false, loggedAt: "t", weightLb: 135, reps: 5 },
+      { id: "b2", setIndex: 2, skipped: false, loggedAt: null, weightLb: 135, reps: 5 },
+    ],
+  };
+  assert.equal(nextOpenSet(bench)?.id, "b2");
+  bench.sets[1].loggedAt = "t";
+  assert.equal(nextOpenSet(bench), null);
+  const tagged = [
+    { ...squat, id: "squat" },
+    { ...bench, id: "bench" },
+  ];
+  assert.equal(laterOpenExercise(tagged, "bench")?.exercise.id, "squat");
+  assert.equal(laterOpenExercise(tagged, "bench")?.set.id, "q1");
+  tagged[0].sets[0].loggedAt = "t";
+  assert.equal(laterOpenExercise(tagged, "bench"), null);
 });

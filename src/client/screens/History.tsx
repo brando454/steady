@@ -112,6 +112,16 @@ export function ExerciseScreen({ exerciseId, from }: { exerciseId: string; from:
             )}
             <p className="quiet">Top set each session.</p>
           </section>
+          {data.swaps && data.swaps.length > 0 && (
+            <section className="card">
+              <p className="quiet">Swaps</p>
+              {data.swaps.map((swap) => (
+                <p key={`${swap.date}-${swap.fromName}-${swap.toName}`}>
+                  {swap.dateLabel} · {swap.fromName} → {swap.toName}
+                </p>
+              ))}
+            </section>
+          )}
           <section className="card list-card">
             {data.sessions.length === 0 && <p className="quiet">Nothing yet.</p>}
             {data.sessions.map((session) => {
@@ -130,7 +140,7 @@ export function ExerciseScreen({ exerciseId, from }: { exerciseId: string; from:
                 >
                   <span>
                     <span className="meal-name">{top?.label ?? session.workoutName}</span>
-                    <small className="quiet">{session.dateLabel}</small>
+                    <small className="quiet">{session.place === "home" ? `${session.dateLabel} · Home` : session.dateLabel}</small>
                   </span>
                   <small className="quiet meal-side">{pr ? "PR" : session.workoutName}</small>
                 </button>

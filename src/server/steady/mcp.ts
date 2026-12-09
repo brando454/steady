@@ -41,7 +41,8 @@ const TOOLS = [
   { name: "restore_workout", description: "Restore a soft-deleted workout.", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   { name: "list_deleted_workouts", description: "Workouts deleted in the last 30 days.", inputSchema: { type: "object", properties: {} } },
   { name: "list_exercises", description: "The exercise catalog.", inputSchema: { type: "object", properties: {} } },
-  { name: "get_plan", description: "The planned program for the week of a date, plus workouts already logged that day. Each exercise includes the same target sets, weight, and reps a new session would prefill.", inputSchema: { type: "object", properties: { date: { type: "string" } }, required: ["date"] } },
+  { name: "get_plan", description: "The planned program for the week of a date, plus workouts already logged that day. Each exercise includes the same target sets, weight, and reps a new session would prefill, and homeAlternate when a home version is stored.", inputSchema: { type: "object", properties: { date: { type: "string" } }, required: ["date"] } },
+  { name: "update_home_alternates", description: "Set or clear the home version of planned exercises. Each update needs dayId and exerciseId. Send name, sets, repsLabel, repCount, perSide, and detail. clear: true removes that home version. Does not change the gym plan.", inputSchema: { type: "object", properties: { updates: { type: "array" } }, required: ["updates"] } },
   { name: "get_next_workout", description: "Targets for the next planned workout: sets, weight, and reps, matching the iOS session fields, plus last time. Optional date; defaults to today in America/Boise.", inputSchema: { type: "object", properties: { date: { type: "string" } } } },
   { name: "log_weight", description: "Log body weight in pounds for a date. A second log on the same date replaces it.", inputSchema: { type: "object", properties: { date: { type: "string" }, weightLb: { type: "number" }, unit: { type: "string" }, note: { type: "string" } }, required: ["date", "weightLb"] } },
   { name: "list_weights", description: "Weigh-ins in a date range, plus the 7-day average, change, and hint Steady already uses.", inputSchema: { type: "object", properties: { start: { type: "string" }, end: { type: "string" } }, required: ["start", "end"] } },
@@ -243,6 +244,31 @@ async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, 
       }),
       workouts,
     };
+  }
+  if (name === "update_home_alternates") {
+    const raw = Array.isArray(args.updates) ? args.updates : [];
+    const updates = raw.map((item) => {
+      if (!item || typeof item !== "object") throw new HttpError(400, "Send a home alternate");
+      const row = item as Record<string, unknown>;
+      const dayId = cleanText(row.dayId, "Day", 80);
+      const exerciseId = cleanText(row.exerciseId, "Exercise", 80);
+      if (row.clear === true) return { dayId, exerciseId, clear: true };
+      const sets = row.sets == null ? undefined : numberOrNull(row.sets, "Sets", 20);
+      const repCount = row.repCount == null ? undefined : numberOrNull(row.repCount, "Reps", 500);
+      return {
+        dayId,
+        exerciseId,
+        name: cleanText(row.name, "Name", 80),
+        sets: sets ?? undefined,
+        repsLabel: row.repsLabel == null ? undefined : cleanText(row.repsLabel, "Reps", 40),
+        repCount: repCount ?? undefined,
+        perSide: row.perSide === true,
+        detail: optionalText(row.detail, "Detail", 500),
+      };
+    });
+    const days = await store.updateHomeAlternates(updates);
+    await store.insertAudit({ action: "update_home_alternates", targetKind: "plan", targetId: null, clientName: client }, now);
+    return { days };
   }
   if (name === "get_next_workout") {
     const date = args.date == null || args.date === "" ? civilDate(now) : readDate(args.date);
