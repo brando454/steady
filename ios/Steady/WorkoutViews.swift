@@ -102,6 +102,7 @@ struct WorkoutView: View {
 struct DayDetailView: View {
   @EnvironmentObject private var model: AppModel
   var dayId: String
+  @State private var place = "gym"
 
   var body: some View {
     ScreenStack {
@@ -130,12 +131,20 @@ struct DayDetailView: View {
         .padding(.bottom, 4)
         Text(day.summary).font(.system(size: 15)).foregroundStyle(Theme.muted)
         if let note = model.week?.rampNote, !note.isEmpty { Text(note).font(.system(size: 15)).foregroundStyle(Theme.warn) }
+        Picker("Where", selection: $place) {
+          Text("Gym").tag("gym")
+          Text("Home").tag("home")
+        }
+        .pickerStyle(.segmented)
+        Text(place == "home" ? "KB, 12s, and bands" : "As programmed")
+          .font(.system(size: 13))
+          .foregroundStyle(Theme.muted)
         Card {
           let exercises = day.exercises
           ForEach(Array(exercises.enumerated()), id: \.offset) { index, exercise in
             VStack(alignment: .leading, spacing: 6) {
-              Text(exercise.name).font(.system(size: 17, weight: .semibold))
-              Text(exercise.detail)
+              Text(place == "home" ? (exercise.homeName ?? exercise.name) : exercise.name).font(.system(size: 17, weight: .semibold))
+              Text(place == "home" ? (exercise.homeDetail ?? exercise.detail) : exercise.detail)
                 .font(.system(size: 15))
                 .foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -151,12 +160,15 @@ struct DayDetailView: View {
           enabled: !model.busy
         ) {
           model.remember(key: "/workout", anchor: day.id)
-          model.startDay(day.id)
+          model.startDay(day.id, place: place)
         }
       } else {
         Text("That day isn't in this week.")
       }
       BannerText(text: model.banner)
+    }
+    .onAppear {
+      if model.week?.days.first(where: { $0.id == dayId })?.place == "home" { place = "home" }
     }
     .toolbar(.hidden, for: .navigationBar)
   }
@@ -215,9 +227,18 @@ struct ExerciseHistoryView: View {
           target: nil
         )
         .frame(height: 140)
+        if let swaps = page.swaps, !swaps.isEmpty {
+          Text("Swaps").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
+          ForEach(swaps) { swap in
+            Text("\(swap.dateLabel) · \(swap.fromName) → \(swap.toName)")
+              .font(.system(size: 14))
+              .foregroundStyle(Theme.text)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+        }
         ForEach(page.sessions) { past in
           Card {
-            Text(past.dateLabel).font(.system(size: 13)).foregroundStyle(Theme.muted)
+            Text(past.place == "home" ? "\(past.dateLabel) · Home" : past.dateLabel).font(.system(size: 13)).foregroundStyle(Theme.muted)
             Text(past.workoutName).font(.system(size: 15, weight: .semibold))
             ForEach(Array(past.sets.enumerated()), id: \.offset) { _, set in
               HStack {

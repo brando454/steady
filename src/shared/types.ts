@@ -41,6 +41,8 @@ export type SetDTO = {
   label: string;
   migrated: boolean;
   skipped: boolean;
+  /** gym or home, stamped when the set is logged. Null on older sets. */
+  place?: "gym" | "home" | null;
 };
 
 export type SessionExerciseDTO = {
@@ -79,6 +81,8 @@ export type SessionDTO = {
   exercises: SessionExerciseDTO[];
   /** Set once the session is finished. Null while the workout is still open. */
   glucose: WorkoutGlucose | null;
+  /** gym or home. Older sessions are gym. */
+  place?: "gym" | "home";
 };
 
 export type DayDTO = {
@@ -89,7 +93,22 @@ export type DayDTO = {
   suggested: boolean;
   doneWeekday: string | null;
   sessionId: string | null;
-  exercises: { name: string; detail: string; isCardio: boolean }[];
+  /** Place of the open session, when one exists. */
+  place?: "gym" | "home" | null;
+  exercises: { name: string; detail: string; isCardio: boolean; homeName?: string | null; homeDetail?: string | null }[];
+};
+
+export type HomeAlternateDTO = {
+  exerciseId: string;
+  name: string;
+  sets: number;
+  repsLabel: string;
+  repCount: number;
+  perSide: boolean;
+  detail: string | null;
+  measure: string;
+  isCardio: boolean;
+  cardioMin: number | null;
 };
 
 export type ProgramExerciseDTO = {
@@ -115,6 +134,7 @@ export type ProgramExerciseDTO = {
   lastTime: string | null;
   lastReps: number | null;
   lastSessionWeightLb: number | null;
+  homeAlternate?: HomeAlternateDTO | null;
 };
 
 export type ProgramDayDTO = {
@@ -158,6 +178,7 @@ export type TodayDTO = {
     sessionId: string | null;
     rampNote: string | null;
     summary: string;
+    place?: "gym" | "home";
     lines: string[];
     completedToday: boolean;
     prCount: number;
@@ -232,7 +253,9 @@ export type ExerciseHistoryDTO = {
     dateLabel: string;
     workoutName: string;
     sets: { label: string; isPr: boolean }[];
+    place?: "gym" | "home" | null;
   }[];
+  swaps?: { date: string; dateLabel: string; fromName: string; toName: string }[];
 };
 
 export type GlucoseDTO =

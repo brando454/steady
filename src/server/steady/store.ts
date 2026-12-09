@@ -79,6 +79,27 @@ export type PlanExercise = {
   lastTime?: string | null;
   lastWeightLb?: number | null;
   lastReps?: number | null;
+  homeAlternate?: {
+    exerciseId: string;
+    name: string;
+    sets: number;
+    repsLabel: string;
+    repCount: number;
+    perSide: boolean;
+    detail: string | null;
+  } | null;
+};
+
+export type HomeAlternateUpdate = {
+  dayId: string;
+  exerciseId: string;
+  clear?: boolean;
+  name?: string;
+  sets?: number;
+  repsLabel?: string;
+  repCount?: number;
+  perSide?: boolean;
+  detail?: string | null;
 };
 export type PlanDay = { id: string; name: string; summary: string; exercises: PlanExercise[] };
 
@@ -137,7 +158,7 @@ export type CredentialInfo = { id: string; name: string; createdAt: string; last
 export type SteadyAudit = {
   id: string;
   action: string;
-  targetKind: "workout" | "weight" | "mobility" | "goal" | "note";
+  targetKind: "workout" | "weight" | "mobility" | "goal" | "note" | "plan";
   targetId: string | null;
   clientName: string | null;
   createdAt: string;
@@ -169,6 +190,7 @@ export type GoalsUpdate = {
 export type SteadyStore = {
   listExercises(): Promise<CatalogExercise[]>;
   plan(): Promise<PlanDay[]>;
+  updateHomeAlternates(updates: HomeAlternateUpdate[]): Promise<PlanDay[]>;
   nextWorkout(asOf: string): Promise<NextWorkout | null>;
   listWorkouts(start: string, end: string): Promise<WorkoutSummary[]>;
   listDeletedWorkouts(): Promise<WorkoutSummary[]>;
@@ -255,6 +277,31 @@ export class MemorySteadyStore implements SteadyStore {
 
   async plan() {
     return this.days.map((day) => ({ ...day, exercises: day.exercises.map((exercise) => this.withTarget(exercise)) }));
+  }
+
+  async updateHomeAlternates(updates: HomeAlternateUpdate[]) {
+    if (!updates.length) throw new HttpError(400, "Send a home alternate");
+    for (const update of updates) {
+      const day = this.days.find((item) => item.id === update.dayId);
+      const exercise = day?.exercises.find((item) => item.exerciseId === update.exerciseId);
+      if (!day || !exercise) throw new HttpError(404, "Exercise not found");
+      if (update.clear) {
+        exercise.homeAlternate = null;
+        continue;
+      }
+      const name = (update.name ?? exercise.homeAlternate?.name ?? "").trim();
+      if (!name) throw new HttpError(400, "Name the home exercise");
+      exercise.homeAlternate = {
+        exerciseId: exercise.homeAlternate?.exerciseId ?? `home-${day.id}-${exercise.exerciseId}`,
+        name: name.slice(0, 80),
+        sets: update.sets ?? exercise.homeAlternate?.sets ?? exercise.sets,
+        repsLabel: update.repsLabel ?? exercise.homeAlternate?.repsLabel ?? exercise.repsLabel,
+        repCount: update.repCount ?? exercise.homeAlternate?.repCount ?? exercise.repCount ?? 0,
+        perSide: update.perSide ?? exercise.homeAlternate?.perSide ?? false,
+        detail: update.detail === undefined ? exercise.homeAlternate?.detail ?? null : update.detail,
+      };
+    }
+    return this.plan();
   }
 
   async nextWorkout(asOf: string) {

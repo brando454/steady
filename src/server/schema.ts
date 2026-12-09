@@ -3,6 +3,7 @@ import { migrateAbbl } from "./abbl/schema";
 import { pool, tx } from "./db";
 import { seedMobilityPlan } from "./mobility/pg";
 import { DEFAULT_FITNESS_GOALS } from "../shared/goals";
+import { HOME_ALTERNATES, homeExerciseId } from "../shared/home";
 import { migrateSupersets } from "./supersetMigrate";
 
 export const SCHEMA_SQL = `
@@ -155,6 +156,31 @@ ALTER TABLE sets ADD COLUMN IF NOT EXISTS migrated boolean NOT NULL DEFAULT fals
 ALTER TABLE sets ADD COLUMN IF NOT EXISTS skipped boolean NOT NULL DEFAULT false;
 ALTER TABLE sets ADD COLUMN IF NOT EXISTS skip_source text;
 ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS skipped boolean NOT NULL DEFAULT false;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS place text NOT NULL DEFAULT 'gym';
+ALTER TABLE sets ADD COLUMN IF NOT EXISTS place text;
+ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS gym_snapshot jsonb;
+ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_exercise_id text REFERENCES exercises(id) ON DELETE SET NULL;
+ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_sets integer;
+ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_reps_label text;
+ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_rep_count integer;
+ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_per_side boolean;
+ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_notes text;
+ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_measure text;
+ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_is_cardio boolean;
+ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_cardio_min integer;
+
+CREATE TABLE IF NOT EXISTS exercise_swaps (
+  id uuid PRIMARY KEY,
+  session_id uuid REFERENCES sessions(id) ON DELETE SET NULL,
+  from_exercise_id text NOT NULL,
+  to_exercise_id text NOT NULL,
+  from_name text NOT NULL,
+  to_name text NOT NULL,
+  session_date date NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS exercise_swaps_from_idx ON exercise_swaps (from_exercise_id, session_date);
+CREATE INDEX IF NOT EXISTS exercise_swaps_to_idx ON exercise_swaps (to_exercise_id, session_date);
 
 CREATE TABLE IF NOT EXISTS nightscout_deletes (
   nightscout_id text PRIMARY KEY,
@@ -309,7 +335,40 @@ export async function migrate(): Promise<void> {
     await migrateAbbl(client);
     await seedMobilityPlan(client);
     await seedSteadyGoals(client);
+    await seedHomeAlternates(client);
   });
+}
+
+export async function seedHomeAlternates(client: { query: (text: string, params?: unknown[]) => Promise<unknown> }): Promise<void> {
+  for (const alt of HOME_ALTERNATES) {
+    const id = homeExerciseId(alt.dayId, alt.exerciseId);
+    await client.query(
+      `INSERT INTO exercises (id, name, pattern_key, pattern_label, muscles, is_cardio, measure)
+       SELECT $1, $2, pattern_key, pattern_label, muscles, $3, $4
+       FROM exercises WHERE id = $5
+       ON CONFLICT (id) DO NOTHING`,
+      [id, alt.name, Boolean(alt.isCardio), alt.measure ?? "reps", alt.exerciseId],
+    );
+    await client.query(
+      `UPDATE program_exercises
+       SET home_exercise_id = $1, home_sets = $2, home_reps_label = $3, home_rep_count = $4,
+           home_per_side = $5, home_notes = $6, home_measure = $7, home_is_cardio = $8, home_cardio_min = $9
+       WHERE day_id = $10 AND exercise_id = $11 AND home_exercise_id IS NULL`,
+      [
+        id,
+        alt.sets,
+        alt.repsLabel,
+        alt.repCount,
+        alt.perSide,
+        alt.detail,
+        alt.measure ?? "reps",
+        Boolean(alt.isCardio),
+        alt.cardioMin ?? null,
+        alt.dayId,
+        alt.exerciseId,
+      ],
+    );
+  }
 }
 
 async function seedSteadyGoals(client: { query: (text: string, params?: unknown[]) => Promise<{ rows: { n?: number }[] }> }): Promise<void> {

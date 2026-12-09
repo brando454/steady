@@ -11,6 +11,7 @@ import {
   type AuthCode,
   type CredentialInfo,
   type ExerciseWrite,
+  type HomeAlternateUpdate,
   type OauthClient,
   type OauthConnection,
   type RefreshToken,
@@ -84,8 +85,70 @@ export class PgSteadyStore implements SteadyStore {
           latestWeightLb: exercise.lastWeightLb,
           last: exercise.lastTime ? { weightLb: exercise.lastSessionWeightLb, reps: exercise.lastReps } : null,
         }),
+        homeAlternate: exercise.homeAlternate
+          ? {
+              exerciseId: exercise.homeAlternate.exerciseId,
+              name: exercise.homeAlternate.name,
+              sets: exercise.homeAlternate.sets,
+              repsLabel: exercise.homeAlternate.repsLabel,
+              repCount: exercise.homeAlternate.repCount,
+              perSide: exercise.homeAlternate.perSide,
+              detail: exercise.homeAlternate.detail,
+            }
+          : null,
       })),
     }));
+  }
+
+  async updateHomeAlternates(updates: HomeAlternateUpdate[]) {
+    if (!updates.length) throw new HttpError(400, "Send a home alternate");
+    await tx(async (client) => {
+      for (const update of updates) {
+        const slots = await rows<{ id: number; pattern_key: string; pattern_label: string; muscles: string; sets: number; reps_label: string; rep_count: number }>(
+          client,
+          `SELECT pe.id, e.pattern_key, e.pattern_label, e.muscles, pe.sets, pe.reps_label, pe.rep_count
+           FROM program_exercises pe JOIN exercises e ON e.id = pe.exercise_id
+           WHERE pe.day_id = $1 AND pe.exercise_id = $2`,
+          [update.dayId, update.exerciseId],
+        );
+        const slot = slots[0];
+        if (!slot) throw new HttpError(404, "Exercise not found");
+        if (update.clear) {
+          await client.query(
+            `UPDATE program_exercises
+             SET home_exercise_id = NULL, home_sets = NULL, home_reps_label = NULL, home_rep_count = NULL,
+                 home_per_side = NULL, home_notes = NULL, home_measure = NULL, home_is_cardio = NULL, home_cardio_min = NULL
+             WHERE id = $1`,
+            [slot.id],
+          );
+          continue;
+        }
+        const name = (update.name ?? "").trim();
+        if (!name) throw new HttpError(400, "Name the home exercise");
+        const homeId = `home-${update.dayId}-${update.exerciseId}`;
+        await client.query(
+          `INSERT INTO exercises (id, name, pattern_key, pattern_label, muscles, is_cardio, measure)
+           VALUES ($1,$2,$3,$4,$5,false,'reps')
+           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name`,
+          [homeId, name.slice(0, 80), slot.pattern_key, slot.pattern_label, slot.muscles],
+        );
+        await client.query(
+          `UPDATE program_exercises
+           SET home_exercise_id = $1, home_sets = $2, home_reps_label = $3, home_rep_count = $4, home_per_side = $5, home_notes = $6
+           WHERE id = $7`,
+          [
+            homeId,
+            update.sets ?? slot.sets,
+            update.repsLabel ?? slot.reps_label,
+            update.repCount ?? slot.rep_count,
+            Boolean(update.perSide),
+            update.detail ?? null,
+            slot.id,
+          ],
+        );
+      }
+    });
+    return this.plan();
   }
 
   async nextWorkout(asOf: string) {
@@ -422,7 +485,7 @@ export class PgSteadyStore implements SteadyStore {
   }
 
   async listAudits() {
-    const found = await rows<{ id: string; action: string; target_kind: "workout" | "weight" | "mobility" | "goal" | "note"; target_id: string | null; client_name: string | null; created_at: Date | string }>(
+    const found = await rows<{ id: string; action: string; target_kind: "workout" | "weight" | "mobility" | "goal" | "note" | "plan"; target_id: string | null; client_name: string | null; created_at: Date | string }>(
       this.db,
       "SELECT id, action, target_kind, target_id, client_name, created_at FROM steady_mcp_audit ORDER BY created_at",
     );

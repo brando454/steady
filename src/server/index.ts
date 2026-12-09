@@ -1,6 +1,6 @@
 import { createApp } from "./app";
 import { pool } from "./db";
-import { migrate } from "./schema";
+import { migrate, seedHomeAlternates } from "./schema";
 import { seedIfEmpty } from "./seed";
 import { safeError } from "./util";
 
@@ -22,6 +22,7 @@ const app = createApp(passcode);
 
 migrate()
   .then(() => seedIfEmpty())
+  .then(() => seedHomeAlternates(pool))
   .then(() => {
     app.listen(port, "0.0.0.0", () => {
       console.log(`Steady listening on ${port}`);

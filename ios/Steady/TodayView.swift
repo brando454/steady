@@ -59,7 +59,7 @@ struct TodayView: View {
               }
               PreviewLines(lines: suggestion.lines, extra: suggestion.summary)
               PrimaryButton(title: startLabel(suggestion), enabled: !model.busy) {
-                model.startDay(suggestion.dayId)
+                model.startDay(suggestion.dayId, place: suggestion.place ?? "gym")
               }
             }
           }

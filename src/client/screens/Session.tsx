@@ -476,6 +476,28 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
           </button>
         )}
       </div>
+      {!finished && (
+        <div className="mode-toggle" role="group" aria-label="Gym or home">
+          <button
+            type="button"
+            className={session.place === "home" ? "" : "on"}
+            onClick={() => {
+              void api<SessionDTO>(`/api/sessions/${session.id}/place`, { method: "POST", body: JSON.stringify({ place: "gym" }) }).then(remember).catch((err) => setError(messageOf(err)));
+            }}
+          >
+            Gym
+          </button>
+          <button
+            type="button"
+            className={session.place === "home" ? "on" : ""}
+            onClick={() => {
+              void api<SessionDTO>(`/api/sessions/${session.id}/place`, { method: "POST", body: JSON.stringify({ place: "home" }) }).then(remember).catch((err) => setError(messageOf(err)));
+            }}
+          >
+            Home
+          </button>
+        </div>
+      )}
       <div className="session-title">
         <div>
           <p className="quiet">{finished ? "Finished" : "In progress"}</p>

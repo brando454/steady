@@ -255,8 +255,16 @@ final class AppModel: ObservableObject {
     }
   }
 
-  func startDay(_ dayId: String) {
-    enqueue { await self.startDayNow(dayId) }
+  func startDay(_ dayId: String, place: String = "gym") {
+    enqueue { await self.startDayNow(dayId, place: place) }
+  }
+
+  func setPlace(_ id: String, _ place: String) {
+    if var current = session, current.id == id {
+      current.place = place
+      session = current
+    }
+    enqueue { await self.setPlaceNow(id, place) }
   }
 
   func openSession(_ id: String) {
@@ -514,11 +522,21 @@ final class AppModel: ObservableObject {
 
   func remember(key: String, anchor: String) { scrollAnchor[key] = anchor }
 
-  private func startDayNow(_ dayId: String) async {
+  private func setPlaceNow(_ id: String, _ place: String) async {
+    guard !id.hasPrefix("local-") else { return }
+    do {
+      let next = try await api.setPlace(id, place: place)
+      adopt(next, keepDrafts: true)
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  private func startDayNow(_ dayId: String, place: String = "gym") async {
     busy = true
     defer { busy = false }
     do {
-      let next = try await api.startSession(dayId: dayId)
+      let next = try await api.startSession(dayId: dayId, place: place)
       adopt(next, keepDrafts: false)
       tab = .workout
       workoutPath.append(WorkoutRoute.session(next.id))

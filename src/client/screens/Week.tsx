@@ -9,6 +9,7 @@ export function WeekScreen({ dayId }: { dayId?: string }) {
   const [week, setWeek] = useState<WeekDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [place, setPlace] = useState<"gym" | "home">("gym");
   const here = dayId ? `/workout/day/${dayId}` : "/workout";
   useRestoreMainScroll(here, Boolean(week));
 
@@ -26,12 +27,17 @@ export function WeekScreen({ dayId }: { dayId?: string }) {
     };
   }, []);
 
-  async function start(id: string) {
+  useEffect(() => {
+    const found = week?.days.find((item) => item.id === dayId);
+    if (found?.place === "home" || found?.place === "gym") setPlace(found.place);
+  }, [week, dayId]);
+
+  async function start(id: string, nextPlace: "gym" | "home") {
     rememberMainScroll(here, id);
     setBusy(true);
     setError(null);
     try {
-      const session = await api<SessionDTO>("/api/sessions", { method: "POST", body: JSON.stringify({ dayId: id }) });
+      const session = await api<SessionDTO>("/api/sessions", { method: "POST", body: JSON.stringify({ dayId: id, place: nextPlace }) });
       go(`/workout/session/${session.id}`);
     } catch (err) {
       setError(messageOf(err));
@@ -72,17 +78,22 @@ export function WeekScreen({ dayId }: { dayId?: string }) {
             </div>
             <p className="quiet">{day.summary}</p>
             {week.rampNote && <p className="ramp">{week.rampNote}</p>}
+            <div className="mode-toggle" role="group" aria-label="Gym or home">
+              <button type="button" className={place === "gym" ? "on" : ""} onClick={() => setPlace("gym")}>Gym</button>
+              <button type="button" className={place === "home" ? "on" : ""} onClick={() => setPlace("home")}>Home</button>
+            </div>
+            <p className="quiet">{place === "home" ? "KB, 12s, and bands" : "As programmed"}</p>
             <section className="card plan">
               <ul className="lines">
                 {day.exercises.map((exercise) => (
-                  <li key={exercise.name}>
-                    <strong>{exercise.name}</strong>
-                    <div className="quiet">{exercise.detail}</div>
+                  <li key={`${exercise.name}-${exercise.homeName ?? ""}`}>
+                    <strong>{place === "home" && exercise.homeName ? exercise.homeName : exercise.name}</strong>
+                    <div className="quiet">{place === "home" && exercise.homeDetail ? exercise.homeDetail : exercise.detail}</div>
                   </li>
                 ))}
               </ul>
             </section>
-            <button type="button" className="primary plan-start" disabled={busy} onClick={() => start(day.id)}>
+            <button type="button" className="primary plan-start" disabled={busy} onClick={() => start(day.id, place)}>
               {day.status === "in_progress" ? "Resume workout" : day.status === "done" ? "Start again" : "Start workout"}
             </button>
           </>
@@ -144,7 +155,7 @@ export function WeekScreen({ dayId }: { dayId?: string }) {
         <p className="quiet">Tap any day to start it or see its exercises. Order is up to you, and unfinished days roll off when the week ends.</p>
       </section>
       {next && startName && (
-        <button type="button" className="primary" disabled={busy} onClick={() => start(next.id)}>
+        <button type="button" className="primary" disabled={busy} onClick={() => start(next.id, next.place === "home" ? "home" : "gym")}>
           {startName}
         </button>
       )}

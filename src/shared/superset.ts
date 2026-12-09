@@ -24,12 +24,19 @@ export type Groupable = {
   supersetGroup: string | null;
   supersetOrder: number | null;
   sortOrder: number;
+  homeName?: string | null;
+  homeSets?: number | null;
+  homeRepsLabel?: string | null;
+  homeNotes?: string | null;
+  homeIsCardio?: boolean | null;
 };
 
 export type PreviewLine = {
   name: string;
   detail: string;
   isCardio: boolean;
+  homeName?: string | null;
+  homeDetail?: string | null;
 };
 
 export function programPreview(slots: Groupable[]): PreviewLine[] {
@@ -43,10 +50,13 @@ export function programPreview(slots: Groupable[]): PreviewLine[] {
         .filter((item) => item.supersetGroup === slot.supersetGroup)
         .sort((a, b) => (a.supersetOrder ?? 0) - (b.supersetOrder ?? 0) || a.sortOrder - b.sortOrder);
       for (const member of members) used.add(member.id);
+      const homeNames = members.map((member) => member.homeName).filter((name): name is string => Boolean(name));
       lines.push({
         name: supersetTitle(members.map((member) => member.name)),
         detail: `${slot.sets}×${slot.repsLabel}`,
         isCardio: false,
+        homeName: homeNames.length ? supersetTitle(members.map((member) => member.homeName ?? member.name)) : null,
+        homeDetail: homeNames.length ? `${members[0]?.homeSets ?? slot.sets}×${members[0]?.homeRepsLabel ?? slot.repsLabel}` : null,
       });
       continue;
     }
@@ -55,6 +65,12 @@ export function programPreview(slots: Groupable[]): PreviewLine[] {
       name: slot.name,
       detail: slot.isCardio ? slot.notes || slot.repsLabel : `${slot.sets}×${slot.repsLabel}`,
       isCardio: slot.isCardio,
+      homeName: slot.homeName ?? null,
+      homeDetail: slot.homeName
+        ? slot.homeIsCardio
+          ? slot.homeNotes || slot.homeRepsLabel || slot.repsLabel
+          : `${slot.homeSets ?? slot.sets}×${slot.homeRepsLabel ?? slot.repsLabel}`
+        : null,
     });
   }
   return lines;

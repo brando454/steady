@@ -71,6 +71,19 @@ struct SessionView: View {
 
   @ViewBuilder private func header(_ session: WorkoutSession) -> some View {
     Text(session.name).font(.system(size: 22, weight: .semibold)).padding(.bottom, 4)
+    if session.completedAt == nil {
+      Picker("Where", selection: Binding(
+        get: { session.place == "home" ? "home" : "gym" },
+        set: { model.setPlace(session.id, $0) }
+      )) {
+        Text("Gym").tag("gym")
+        Text("Home").tag("home")
+      }
+      .pickerStyle(.segmented)
+      Text(session.place == "home" ? "KB, 12s, and bands" : "As programmed")
+        .font(.system(size: 13))
+        .foregroundStyle(Theme.muted)
+    }
     if let note = session.rampNote, !note.isEmpty {
       Text(note).font(.system(size: 13)).foregroundStyle(Theme.warn)
     }
@@ -559,6 +572,7 @@ struct SwapSheet: View {
   var close: () -> Void
   @State private var custom = ""
   @State private var scope = "today"
+  @State private var suggestions: [NamedSwap] = []
 
   var body: some View {
     NavigationStack {
@@ -589,6 +603,29 @@ struct SwapSheet: View {
           .padding(12)
           .background(Theme.fill)
           .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+          .onChange(of: custom) { _, value in
+            let query = value.trimmingCharacters(in: .whitespaces)
+            guard query.count >= 2 else {
+              suggestions = []
+              return
+            }
+            Task {
+              suggestions = (try? await model.api.suggestExercises(query)) ?? []
+            }
+          }
+        ForEach(suggestions) { item in
+          Button {
+            model.swap(exerciseId: exercise.id, replacement: item.id, scope: scope, customName: nil)
+            close()
+          } label: {
+            Text(item.name)
+              .font(.system(size: 15, weight: .semibold))
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .frame(minHeight: 44)
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(Theme.text)
+        }
         PrimaryButton(title: "Use this name", enabled: !custom.trimmingCharacters(in: .whitespaces).isEmpty) {
           model.swap(exerciseId: exercise.id, replacement: nil, scope: scope, customName: custom)
           close()
