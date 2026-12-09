@@ -727,7 +727,9 @@ textarea { min-height: 88px; resize: vertical; }
   background: var(--bg);
   scroll-margin-bottom: 154px;
 }
-.set-row.now { background: var(--accent-soft); }
+.set-row.now { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.card.working { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
+.up-next { margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--accent); }
 .superset-card { display: flex; flex-direction: column; gap: 14px; }
 .ss-title { font-size: 16px; font-weight: 600; margin: 0; }
 .ss-identities { display: flex; flex-direction: column; gap: 12px; }
@@ -741,7 +743,7 @@ textarea { min-height: 88px; resize: vertical; }
   background: var(--bg);
   scroll-margin-bottom: 154px;
 }
-.ss-round.now { background: var(--accent-soft); }
+.ss-round.now { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .ss-move { display: flex; flex-direction: column; gap: 6px; }
 .ss-move-name {
   display: flex;

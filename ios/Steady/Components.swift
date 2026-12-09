@@ -143,7 +143,7 @@ struct ScreenStack<Content: View>: View {
   }
 }
 
-/// Puts the scroller back if iOS throws it to the top when the keyboard closes.
+/// Keeps the set he is editing in place while the keyboard opens and closes.
 private struct ScrollKeeper: UIViewRepresentable {
   func makeUIView(context: Context) -> UIView {
     let view = UIView(frame: .zero)
@@ -161,31 +161,88 @@ private struct ScrollKeeper: UIViewRepresentable {
 
   final class Coordinator {
     weak var view: UIView?
-    private var token: NSObjectProtocol?
+    private var tokens: [NSObjectProtocol] = []
+    private var savedOffset: CGFloat?
+    private var keyboardFrame: CGRect = .zero
+
     deinit {
-      if let token { NotificationCenter.default.removeObserver(token) }
+      for token in tokens { NotificationCenter.default.removeObserver(token) }
     }
+
     func watch(_ view: UIView) {
       self.view = view
-      guard token == nil else { return }
-      token = NotificationCenter.default.addObserver(
-        forName: UIResponder.keyboardWillHideNotification,
-        object: nil,
-        queue: .main
-      ) { [weak self] _ in
-        self?.pin()
+      guard tokens.isEmpty else { return }
+      let names: [Notification.Name] = [
+        UIResponder.keyboardWillChangeFrameNotification,
+        UIResponder.keyboardWillHideNotification,
+        UIResponder.keyboardDidHideNotification,
+        UIResponder.keyboardDidShowNotification,
+      ]
+      for name in names {
+        tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+          self?.handle(note)
+        })
       }
     }
-    func pin() {
-      guard let scroll = scroller(), scroll.contentOffset.y > 1 else { return }
-      let y = scroll.contentOffset.y
-      for delay in [0.0, 0.08, 0.2, 0.45] {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak scroll] in
-          guard let scroll, scroll.contentOffset.y + 48 < y else { return }
-          scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+
+    func handle(_ note: Notification) {
+      guard let scroll = scroller() else { return }
+      if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+        keyboardFrame = frame
+      }
+      let screenMax = scroll.window?.bounds.maxY ?? UIScreen.main.bounds.maxY
+      let hiding = note.name == .keyboardWillHide || note.name == .keyboardDidHide || keyboardFrame.height < 1 || keyboardFrame.minY >= screenMax - 1
+      if !hiding, savedOffset == nil {
+        savedOffset = scroll.contentOffset.y
+      }
+      let showing = !hiding
+      let settle = { [weak self] in
+        self?.settle(showing: showing)
+      }
+      settle()
+      for delay in [0.05, 0.16, 0.35, 0.6] {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: settle)
+      }
+      if note.name == .keyboardDidHide {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+          self?.savedOffset = nil
         }
       }
     }
+
+    func settle(showing: Bool) {
+      guard let scroll = scroller(), let saved = savedOffset else { return }
+      let maxOffset = max(0, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+      var target = saved
+      scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: min(max(0, saved), maxOffset)), animated: false)
+      if showing, let field = firstResponder(in: scroll) {
+        let box = field.convert(field.bounds, to: scroll)
+        let covered = keyboardOverlap(scroll)
+        let bottom = scroll.bounds.height - covered - 16
+        if box.maxY > bottom {
+          target = saved + (box.maxY - bottom)
+        }
+      }
+      target = min(max(0, target), maxOffset)
+      if abs(scroll.contentOffset.y - target) > 0.5 {
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: target), animated: false)
+      }
+    }
+
+    func keyboardOverlap(_ scroll: UIScrollView) -> CGFloat {
+      guard keyboardFrame.height > 1, let window = scroll.window else { return 0 }
+      let frame = window.convert(keyboardFrame, to: scroll)
+      return max(0, scroll.bounds.maxY - frame.minY)
+    }
+
+    func firstResponder(in root: UIView) -> UIView? {
+      if root.isFirstResponder { return root }
+      for child in root.subviews {
+        if let found = firstResponder(in: child) { return found }
+      }
+      return nil
+    }
+
     func scroller() -> UIScrollView? {
       var current = view?.superview
       while let next = current {

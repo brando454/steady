@@ -49,6 +49,11 @@ struct SessionView: View {
           }
         }
       }
+      .onChange(of: model.pendingScroll) { _, anchor in
+        guard let anchor else { return }
+        proxy.scrollTo(anchor, anchor: .center)
+        model.pendingScroll = nil
+      }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) { dock }
     .sheet(item: $swapExercise) { exercise in
@@ -121,6 +126,7 @@ struct SessionView: View {
     }
     let indexes = Array(Set(members.flatMap { $0.sets.map(\.setIndex) })).sorted()
     guard let lead = members.first else { return AnyView(EmptyView()) }
+    let active = members.contains { working($0) }
     return AnyView(Card {
       HStack {
         Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
@@ -177,6 +183,9 @@ struct SessionView: View {
             Text(round.allSatisfy { $0.1.loggedAt != nil } ? "Set \(index) done" : "Set \(index)")
               .font(.system(size: 13, weight: current ? .semibold : .regular))
               .foregroundStyle(Theme.text)
+            if current {
+              Text("Up next").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+            }
             if round.contains(where: { model.freshPr.contains($0.1.id) }) {
               Text("New PR").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.ok)
             } else if round.contains(where: { $0.1.isPr }) {
@@ -224,6 +233,10 @@ struct SessionView: View {
         .padding(10)
         .background(current ? Theme.accentSoft : Theme.bg)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .stroke(current ? Theme.accent.opacity(0.45) : Color.clear, lineWidth: 1)
+        )
       }
       if session.completedAt == nil, let first = members.first {
         HStack {
@@ -234,7 +247,8 @@ struct SessionView: View {
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(Theme.accent)
       }
-    })
+    }
+    .overlay(workingStroke(active)))
   }
 
   @ViewBuilder private func movementSteppers(_ session: WorkoutSession, _ exercise: SessionExercise, _ set: WorkoutSet) -> some View {
@@ -248,7 +262,7 @@ struct SessionView: View {
           set: { value in
             var draft = model.drafts[set.id] ?? SetDraft(set: set, exercise: exercise)
             draft.weight = sanitize(value, decimal: true)
-            model.currentSetId = set.id
+            model.selectSet(set.id, exerciseId: exercise.id)
             model.changeDraft(setId: set.id, draft)
           }
         ),
@@ -263,7 +277,7 @@ struct SessionView: View {
           set: { value in
             var draft = model.drafts[set.id] ?? SetDraft(set: set, exercise: exercise)
             draft.reps = sanitize(value, decimal: false)
-            model.currentSetId = set.id
+            model.selectSet(set.id, exerciseId: exercise.id)
             model.changeDraft(setId: set.id, draft)
           }
         ),
@@ -279,6 +293,7 @@ struct SessionView: View {
     if exercise.skipped == true {
       return AnyView(skippedRow(session, title: exercise.name) { model.unskipExercise(id: exercise.id, pair: false) })
     }
+    let active = working(exercise)
     return AnyView(Card {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 4) {
@@ -325,7 +340,19 @@ struct SessionView: View {
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(Theme.accent)
       }
-    })
+    }
+    .overlay(workingStroke(active)))
+  }
+
+  private func working(_ exercise: SessionExercise) -> Bool {
+    if model.workingExerciseId == exercise.id { return true }
+    if let id = model.currentSetId, exercise.sets.contains(where: { $0.id == id }) { return true }
+    return false
+  }
+
+  private func workingStroke(_ active: Bool) -> some View {
+    RoundedRectangle(cornerRadius: 18, style: .continuous)
+      .stroke(active ? Theme.accent.opacity(0.55) : Color.clear, lineWidth: 1.5)
   }
 
   private func skippedRow(_ session: WorkoutSession, title: String, undo: @escaping () -> Void) -> some View {
@@ -351,13 +378,16 @@ struct SessionView: View {
     return VStack(alignment: .leading, spacing: 8) {
       HStack {
         Button {
-          if !locked { model.currentSetId = set.id }
+          if !locked { model.selectSet(set.id, exerciseId: exercise.id) }
         } label: {
           HStack(spacing: 8) {
             Text(set.skipped == true ? "Set \(set.setIndex)" : (set.loggedAt == nil ? "Set \(set.setIndex)" : "Set \(set.setIndex) done"))
               .font(.system(size: 13, weight: current ? .semibold : .regular))
               .strikethrough(set.skipped == true)
               .foregroundStyle(set.skipped == true ? Theme.muted : Theme.text)
+            if current {
+              Text("Up next").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+            }
             if set.skipped == true {
               Text("Skipped").font(.system(size: 12, weight: .regular)).foregroundStyle(Theme.muted)
             }
@@ -384,7 +414,7 @@ struct SessionView: View {
                 var draft = model.drafts[set.id] ?? SetDraft(set: set, exercise: exercise)
                 let clean = sanitize(value, decimal: !exercise.isCardio)
                 if exercise.isCardio { draft.minutes = clean } else { draft.weight = clean }
-                model.currentSetId = set.id
+                model.selectSet(set.id, exerciseId: exercise.id)
                 model.changeDraft(setId: set.id, draft)
               }
             ),
@@ -406,7 +436,7 @@ struct SessionView: View {
                 set: { value in
                   var draft = model.drafts[set.id] ?? SetDraft(set: set, exercise: exercise)
                   draft.reps = sanitize(value, decimal: false)
-                  model.currentSetId = set.id
+                  model.selectSet(set.id, exerciseId: exercise.id)
                   model.changeDraft(setId: set.id, draft)
                 }
               ),
@@ -426,6 +456,10 @@ struct SessionView: View {
     .padding(10)
     .background(current ? Theme.accentSoft : Color.clear)
     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .stroke(current ? Theme.accent.opacity(0.45) : Color.clear, lineWidth: 1)
+    )
     .contextMenu {
       if session.completedAt == nil && set.loggedAt == nil && set.skipped != true {
         Button("Skip") { model.skipSet(id: set.id) }
@@ -493,6 +527,10 @@ struct SessionView: View {
             logTapped()
           }
           .frame(maxWidth: .infinity, minHeight: 44)
+        } else if model.workingExerciseId != nil, session.exercises.contains(where: { exercise in
+          exercise.id != model.workingExerciseId && exercise.skipped != true && exercise.sets.contains { $0.loggedAt == nil && $0.skipped != true }
+        }) {
+          PrimaryButton(title: "Next exercise", enabled: !model.busy) { model.moveOn() }
         } else {
           PrimaryButton(title: "Finish", enabled: !model.busy) { confirmFinish = true }
         }
@@ -512,6 +550,7 @@ struct SessionView: View {
        set.loggedAt == nil, set.skipped != true, exercise.skipped != true {
       return (exercise, set)
     }
+    if model.workingExerciseId != nil { return nil }
     return session.currentSet()
   }
 
