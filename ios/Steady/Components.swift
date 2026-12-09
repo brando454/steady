@@ -196,7 +196,7 @@ private struct ScrollKeeper: UIViewRepresentable {
         savedOffset = scroll.contentOffset.y
       }
       let showing = !hiding
-      let settle = { [weak self] in
+      let settle: () -> Void = { [weak self] in
         self?.settle(showing: showing)
       }
       settle()
