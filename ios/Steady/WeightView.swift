@@ -59,6 +59,7 @@ struct WeightView: View {
   @EnvironmentObject private var model: AppModel
   @State private var text = ""
   @State private var seeded = false
+  @State private var showBack = false
 
   var body: some View {
     ScreenStack {
@@ -67,6 +68,14 @@ struct WeightView: View {
         .foregroundStyle(Theme.text)
         .padding(.bottom, 4)
       CoverageCard()
+      Button { showBack = true } label: {
+        Text("Back feel")
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(Theme.accent)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.vertical, 8)
+      }
+      .buttonStyle(.plain)
       BannerText(text: model.banner)
       if let data = model.weights {
         Card {
@@ -118,6 +127,7 @@ struct WeightView: View {
     .onChange(of: model.weights?.today) { _, value in
       if let value, text.isEmpty { text = Format.qty(value) }
     }
+    .sheet(isPresented: $showBack) { BackTrendSheet() }
   }
 
   private func changeText(_ data: WeightChart) -> String? {

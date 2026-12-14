@@ -7,6 +7,7 @@ import type { CoverageDTO, SessionDTO, TodayDTO } from "../../shared/types";
 import { DayGlucoseChart } from "../DayGlucose";
 import { WorkoutGlucoseView } from "../WorkoutGlucose";
 import { Banner, useNav } from "../ui";
+import { DeloadNote, EarlierWeeks, WeekGoalRow } from "../weekplan";
 
 export function TodayScreen() {
   const { go } = useNav();
@@ -16,6 +17,7 @@ export function TodayScreen() {
   const [editingNote, setEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
   const [coverage, setCoverage] = useState<CoverageDTO | null>(null);
+  const [showWeeks, setShowWeeks] = useState(false);
 
   useEffect(() => {
     let stop = false;
@@ -98,6 +100,12 @@ export function TodayScreen() {
     }
   }
 
+  async function reloadToday() {
+    const data = await api<TodayDTO>("/api/today");
+    setToday(data);
+    setCoverage(await api<CoverageDTO>("/api/coverage").catch(() => null));
+  }
+
   async function start(dayId: string, place: "gym" | "home") {
     setBusy(true);
     setError(null);
@@ -134,7 +142,10 @@ export function TodayScreen() {
         </button>
       </div>
       <h1>{today.greeting}</h1>
+      {today.weekGoal && <WeekGoalRow goal={today.weekGoal} onOpen={() => setShowWeeks(true)} />}
+      {showWeeks && today.weekGoal && <EarlierWeeks goal={today.weekGoal} onClose={() => setShowWeeks(false)} />}
       <Banner text={error} />
+      {today.deload && <DeloadNote deload={today.deload} onChange={() => void reloadToday()} />}
       {today.glucoseDay && <DayGlucoseChart day={today.glucoseDay} />}
 
       {suggestion?.completedToday ? (

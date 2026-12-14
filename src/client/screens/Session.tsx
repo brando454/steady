@@ -7,6 +7,7 @@ import { exerciseBlocks, restSecondsForRound } from "../../shared/superset";
 import { laterOpenExercise, nextOpenSet, setIsOpen } from "../../shared/live";
 import { alignToTopOfMain, beginMainScrollHold, reassertMainScroll, rememberMainScroll, restoreArmed, revealCurrentSet, shouldRevealCurrentSet, useRestoreMainScroll } from "../scroll";
 import { WorkoutGlucoseView } from "../WorkoutGlucose";
+import { BackTrendPanel, MachineButton, MachineSheet, type MachineSetup } from "../weekplan";
 import { Back, Banner, Confirm, TrendArrow, useNav, useNow } from "../ui";
 
 type Draft = { weight: string; reps: string; minutes: string; note: string };
@@ -126,6 +127,8 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   const [ask, setAsk] = useState<null | "finish" | "discard">(null);
   const [muscles, setMuscles] = useState<CoverageDTO | null>(null);
   const [showMuscles, setShowMuscles] = useState(false);
+  const [showBack, setShowBack] = useState(false);
+  const [settingsFor, setSettingsFor] = useState<SessionExerciseDTO | null>(null);
   const patchTimer = useRef<number | null>(null);
   const revealedSession = useRef<string | null>(null);
   const buzzed = useRef(false);
@@ -611,6 +614,26 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
       </div>
       {session.rampNote && <p className="ramp">{session.rampNote}</p>}
       <Banner text={error} />
+      {settingsFor && (
+        <MachineSheet
+          exerciseId={settingsFor.exerciseId}
+          name={settingsFor.name}
+          current={settingsFor.machine}
+          onClose={() => setSettingsFor(null)}
+          onSaved={(next: MachineSetup | null) => {
+            const exerciseId = settingsFor.exerciseId;
+            setSession((current) =>
+              current
+                ? {
+                    ...current,
+                    exercises: current.exercises.map((exercise) => (exercise.exerciseId === exerciseId ? { ...exercise, machine: next } : exercise)),
+                  }
+                : current,
+            );
+          }}
+        />
+      )}
+      {showBack && <BackTrendPanel onClose={() => setShowBack(false)} />}
       {showMuscles && (
         <div className="muscle-sheet" role="dialog" aria-label="This week's muscles">
           <div className="muscle-card">
@@ -620,6 +643,9 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
                 Close
               </button>
             </div>
+            <button type="button" className="linkish" onClick={() => { setShowMuscles(false); setShowBack(true); }}>
+              Back feel
+            </button>
             <p className="quiet">Sets so far, including this workout.</p>
             {(muscles?.groups ?? []).map((group) => (
               <div key={group.muscle} className="muscle-row">
@@ -731,6 +757,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
                           {exercise.name}
                         </button>
                         <p className="quiet ss-meta">Last time: {exercise.lastTime}. PR {exercise.prLine}</p>
+                        <MachineButton line={exercise.machine?.line ?? ""} onClick={() => setSettingsFor(exercise)} />
                       </div>
                       {!finished && !exercise.skipped && (
                         <div className="ex-actions">
@@ -912,6 +939,7 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
                   ? exercise.repsLabel
                   : `Last time: ${exercise.lastTime}. PR ${exercise.prLine}`}
               </p>
+              <MachineButton line={exercise.machine?.line ?? ""} onClick={() => setSettingsFor(exercise)} />
             </div>
             {!finished && (
               <div className="ex-actions">

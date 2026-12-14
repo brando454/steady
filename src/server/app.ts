@@ -60,6 +60,17 @@ import {
   updatePlannedSet,
 } from "./data";
 import { pool } from "./db";
+import {
+  backTrend,
+  deloadStatus,
+  dismissDeloadSuggestion,
+  getExerciseSettings,
+  postponeDeload,
+  pullDeload,
+  skipDeload,
+  updateExerciseSettings,
+  weekGoalSummary,
+} from "./weekplan";
 import { readGlucose } from "./nightscout";
 import { cookieValue, HttpError, readDate, safeError } from "./util";
 
@@ -268,6 +279,15 @@ export function createApp(passcode: string) {
   ))));
   app.post("/api/catchups/:id/accept", asyncRoute(async (req, res) => res.json(await acceptCatchup(req.params.id))));
   app.post("/api/catchups/:id/dismiss", asyncRoute(async (req, res) => res.json(await dismissCatchup(req.params.id))));
+  app.get("/api/exercises/:id/settings", asyncRoute(async (req, res) => res.json(await getExerciseSettings(req.params.id))));
+  app.put("/api/exercises/:id/settings", asyncRoute(async (req, res) => res.json({ settings: await updateExerciseSettings(req.params.id, req.body ?? {}) })));
+  app.get("/api/week-goal", asyncRoute(async (_req, res) => res.json(await weekGoalSummary())));
+  app.get("/api/deload", asyncRoute(async (_req, res) => res.json(await deloadStatus())));
+  app.post("/api/deload/postpone", asyncRoute(async (_req, res) => res.json(await postponeDeload())));
+  app.post("/api/deload/skip", asyncRoute(async (_req, res) => res.json(await skipDeload())));
+  app.post("/api/deload/pull", asyncRoute(async (_req, res) => res.json(await pullDeload())));
+  app.post("/api/deload/dismiss", asyncRoute(async (_req, res) => res.json(await dismissDeloadSuggestion())));
+  app.get("/api/back-trend", asyncRoute(async (req, res) => res.json(await backTrend(typeof req.query.weeks === "string" ? Number(req.query.weeks) : 12))));
   app.post("/api/quick", asyncRoute(async (req, res) => res.status(201).json(await startQuickWorkout(req.body ?? {}))));
   app.get("/api/history", asyncRoute(async (_req, res) => res.json(await listHistory())));
   app.get("/api/exercises/:id/history", asyncRoute(async (req, res) => res.json(await exerciseHistory(req.params.id))));

@@ -34,6 +34,8 @@ import { coverageFromSets, DEFAULT_MUSCLE_TARGETS, isMuscleId, MUSCLE_LABELS, ty
 import { QUICK_MENU } from "../shared/backplan";
 import { planCatchups } from "../shared/catchup";
 import { flareAdjustment, readBackFeel, type BackFeel } from "../shared/flare";
+import { deloadSetCount } from "../shared/weekplan";
+import { deloadStatus, lighterWeek, machineSettingsFor, weekGoalSummary } from "./weekplan";
 import { homeExerciseId } from "../shared/home";
 import {
   addDays,
@@ -669,6 +671,8 @@ export async function getToday(): Promise<TodayDTO> {
     weekDone: week.doneCount,
     weekTotal: week.total,
     dayNote: (await rows<{ note: string }>(pool, "SELECT note FROM steady_day_notes WHERE session_date = $1::date", [today]))[0]?.note ?? null,
+    weekGoal: await weekGoalSummary(today),
+    deload: await deloadStatus(today),
   };
 }
 
@@ -796,6 +800,7 @@ async function progressionForSession(
   sessionId: string,
   exercises: { id: string; exercise_id: string; program_exercise_id: number | null; rep_count: number; is_cardio: boolean }[],
   feel: BackFeel,
+  lighter = false,
 ): Promise<Map<string, ProgressionHint>> {
   const hints = new Map<string, ProgressionHint>();
   const lifting = exercises.filter((exercise) => !exercise.is_cardio);
@@ -845,6 +850,7 @@ async function progressionForSession(
     const hint = progressionHint({
       backHurting: feel === "hurting",
       feel,
+      lighterWeek: lighter,
       repTop: (exercise.program_exercise_id != null ? rangeById.get(exercise.program_exercise_id) : null) ?? exercise.rep_count,
       sessions: sessions.map((session) => ({ weightLb: session.weightLb, reps: session.reps })),
       swapExerciseId: gentleRow?.gentle_exercise_id ?? null,
@@ -922,7 +928,9 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
   }
   const settings = await getSettings();
   const backFeel: BackFeel = session.back_hurting ? "hurting" : readBackFeel(session.back_feel);
-  const hints = session.completed_at ? new Map<string, ProgressionHint>() : await progressionForSession(id, exercises, backFeel);
+  const lighter = session.completed_at ? false : await lighterWeek(dateOnly(session.week_start));
+  const hints = session.completed_at ? new Map<string, ProgressionHint>() : await progressionForSession(id, exercises, backFeel, lighter);
+  const machines = await machineSettingsFor(exerciseIds);
   const dtoExercises: SessionExerciseDTO[] = exercises.map((exercise) => {
     const copy = historyCopy(history, exercise.exercise_id, exercise.measure, exercise.per_side, id);
     const sets: SetDTO[] = setRows
@@ -966,6 +974,7 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
       swaps: exercise.is_cardio ? [] : swapsFor(exercise.exercise_id, exercise.pattern_key, explicit, catalog),
       sets,
       hint: hints.get(exercise.id) ?? null,
+      machine: machines.get(exercise.exercise_id) ?? null,
     };
   });
   return {
@@ -1046,6 +1055,7 @@ export async function startSession(dayId: string, place: "gym" | "home" = "gym")
       [dayId],
     );
     const sessionId = randomUUID();
+    const lighter = await lighterWeek(weekStart, client);
     const history = await loggedSets(client, slots.map((slot) => slot.exercise_id));
     const stamped = stampHistory(history);
     await client.query(
@@ -1066,7 +1076,7 @@ export async function startSession(dayId: string, place: "gym" | "home" = "gym")
           slot.exercise_id,
           slot.name,
           slot.sort_order,
-          slot.sets,
+          lighter ? deloadSetCount(slot.sets) : slot.sets,
           slot.reps_label,
           slot.rep_count,
           slot.measure,
@@ -1079,7 +1089,8 @@ export async function startSession(dayId: string, place: "gym" | "home" = "gym")
         ],
       );
       const weight = latestLoggedWeight(stamped, slot.exercise_id);
-      for (let index = 1; index <= slot.sets; index += 1) {
+      const setCount = lighter ? deloadSetCount(slot.sets) : slot.sets;
+      for (let index = 1; index <= setCount; index += 1) {
         await client.query(
           `INSERT INTO sets (id, session_exercise_id, exercise_id, set_index, weight_lb, reps, note, is_pr)
            VALUES ($1,$2,$3,$4,$5,$6,$7,false)`,
@@ -1181,6 +1192,8 @@ async function applySessionPlace(client: Queryable, sessionId: string, place: "g
      FROM session_exercises WHERE session_id = $1`,
     [sessionId],
   );
+  const placeWeek = await rows<{ week_start: string | Date }>(client, "SELECT week_start FROM sessions WHERE id = $1", [sessionId]);
+  const lighterPlace = placeWeek[0] ? await lighterWeek(dateOnly(placeWeek[0].week_start), client) : false;
   for (const exercise of exercises) {
     const logged = await rows<{ n: number }>(
       client,
@@ -1238,7 +1251,7 @@ async function applySessionPlace(client: Queryable, sessionId: string, place: "g
     await rewriteOpenExercise(client, exercise.id, {
       exerciseId: alt.home_exercise_id,
       name: alt.name,
-      sets: alt.home_sets ?? exercise.sets,
+      sets: alt.home_sets != null && lighterPlace ? deloadSetCount(alt.home_sets) : (alt.home_sets ?? exercise.sets),
       repsLabel: alt.home_reps_label ?? exercise.reps_label,
       repCount: alt.home_rep_count ?? exercise.rep_count,
       perSide: Boolean(alt.home_per_side),
@@ -2055,6 +2068,10 @@ async function flareAdded(client: Queryable, sessionId: string): Promise<void> {
 }
 
 async function syncCatchups(weekStart: string, groups: CoverageGroup[]): Promise<CatchupOfferDTO[]> {
+  if (await lighterWeek(weekStart)) {
+    await pool.query("DELETE FROM catchup_offers WHERE week_start = $1 AND status = 'open'", [weekStart]);
+    return [];
+  }
   const days = await rows<{ id: string; name: string }>(
     pool,
     "SELECT id, name FROM program_days WHERE archived = false ORDER BY sort_order, id",
@@ -2136,9 +2153,18 @@ export async function getCoverage(asOf?: string, sessionId?: string): Promise<{ 
   const weekStart = weekStartCivil(date);
   const weekEnd = addDays(weekStart, 6);
   const targets = await rows<{ muscle: string; min_sets: number; max_sets: number }>(pool, "SELECT muscle, min_sets, max_sets FROM muscle_targets");
+  const lighter = await lighterWeek(weekStart);
   const usable: MuscleTarget[] = (targets.length ? targets : DEFAULT_MUSCLE_TARGETS.map((item) => ({ muscle: item.muscle, min_sets: item.minSets, max_sets: item.maxSets })))
     .filter((item) => isMuscleId(item.muscle))
-    .map((item) => ({ muscle: item.muscle as MuscleTarget["muscle"], minSets: Number(item.min_sets ?? (item as { minSets?: number }).minSets), maxSets: Number(item.max_sets ?? (item as { maxSets?: number }).maxSets) }));
+    .map((item) => {
+      const minSets = Number(item.min_sets ?? (item as { minSets?: number }).minSets);
+      const maxSets = Number(item.max_sets ?? (item as { maxSets?: number }).maxSets);
+      return {
+        muscle: item.muscle as MuscleTarget["muscle"],
+        minSets: lighter ? deloadSetCount(minSets) : minSets,
+        maxSets: lighter ? Math.max(deloadSetCount(minSets), deloadSetCount(maxSets)) : maxSets,
+      };
+    });
   const logged = await rows<{ exercise_id: string; at: Date; session_id: string; primary_muscles: string[] | null; secondary_muscles: string[] | null }>(
     pool,
     `SELECT s.exercise_id, s.logged_at AS at, sess.id AS session_id, e.primary_muscles, e.secondary_muscles
@@ -2274,6 +2300,7 @@ export async function startQuickWorkout(body: Record<string, unknown>): Promise<
   const id = await tx(async (client) => {
     const sessionId = randomUUID();
     const weekStart = weekStartCivil(civilDate(new Date()));
+    const lighter = await lighterWeek(weekStart, client);
     await client.query(
       `INSERT INTO sessions (id, day_id, name, started_at, week_start, sample, place, back_hurting, back_feel, quick)
        VALUES ($1, NULL, $2, now(), $3, false, $4, $5, $6, true)`,
@@ -2298,7 +2325,8 @@ export async function startQuickWorkout(body: Record<string, unknown>): Promise<
         : [];
       const chosenId = home[0]?.home_exercise_id ?? item.exerciseId;
       const chosenName = home[0]?.name ?? exercise.name;
-      const sets = home[0]?.home_sets ?? item.sets;
+      const rawSets = home[0]?.home_sets ?? item.sets;
+      const sets = lighter ? deloadSetCount(rawSets) : rawSets;
       const reps = home[0]?.home_rep_count ?? 10;
       const repsLabel = home[0]?.home_reps_label ?? String(reps);
       const sxId = randomUUID();

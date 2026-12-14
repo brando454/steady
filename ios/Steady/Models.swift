@@ -45,6 +45,17 @@ struct SessionExercise: Codable, Identifiable, Hashable {
   var swaps: [NamedSwap]
   var sets: [WorkoutSet]
   var hint: ExerciseHint? = nil
+  var machine: MachineSetup? = nil
+}
+
+struct MachineSetup: Codable, Hashable {
+  var exerciseId: String
+  var seat: String?
+  var pad: String?
+  var handle: String?
+  var pin: String?
+  var note: String?
+  var line: String
 }
 
 struct CoverageGroup: Codable, Hashable, Identifiable {
@@ -406,6 +417,8 @@ struct Today: Codable {
   var weekDone: Int
   var weekTotal: Int
   var dayNote: String?
+  var weekGoal: WeekGoal?
+  var deload: DeloadStatus?
 
   struct Targets: Codable, Hashable {
     var calories: Double
@@ -414,6 +427,67 @@ struct Today: Codable {
     var fat: Double
     var weightLb: Double
   }
+}
+
+struct WeekGoalWeek: Codable, Hashable, Identifiable {
+  var weekStart: String
+  var done: Int
+  var target: Int
+  var hit: Bool
+  var id: String { weekStart }
+}
+
+struct WeekGoal: Codable, Hashable {
+  var done: Int
+  var target: Int
+  var hit: Bool
+  var weeks: [WeekGoalWeek]?
+}
+
+struct DeloadSuggestion: Codable, Hashable {
+  var replaceWeek: String
+}
+
+struct DeloadStatus: Codable, Hashable {
+  var weekStart: String
+  var active: Bool
+  var every: Int
+  var banner: String?
+  var suggestion: DeloadSuggestion?
+}
+
+struct BackExercise: Codable, Hashable {
+  var exerciseId: String
+  var name: String
+  var loggedSets: Int
+}
+
+struct BackPrevious: Codable, Hashable {
+  var id: String
+  var date: String
+  var name: String
+  var feel: String
+  var exercises: [BackExercise]
+}
+
+struct BackSession: Codable, Hashable, Identifiable {
+  var id: String
+  var date: String
+  var name: String
+  var feel: String
+  var exercises: [BackExercise]
+  var previous: BackPrevious?
+}
+
+struct BackWeek: Codable, Hashable, Identifiable {
+  var weekStart: String
+  var sessions: [BackSession]
+  var id: String { weekStart }
+}
+
+struct BackTrend: Codable {
+  var weeks: [BackWeek]
+  var text: String
 }
 
 struct FoodDay: Codable {

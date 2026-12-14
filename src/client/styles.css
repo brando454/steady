@@ -206,6 +206,41 @@ body.logging .main {
 }
 .muscle-row { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; }
 .catchup-actions { display: flex; gap: 16px; margin-top: 8px; }
+.week-goal { margin: 4px 0 20px; }
+.week-goal-hit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+.week-dots { display: flex; gap: 8px; }
+.week-dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); display: block; }
+.week-dots i.on { background: var(--accent); }
+.deload-note { display: flex; flex-direction: column; gap: 12px; }
+.machine-line {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+}
+.field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }
+.field input { min-height: 44px; border: 0; border-radius: 10px; background: var(--fill); color: var(--text); padding: 0 12px; font-size: 16px; }
+.back-strip { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
+.back-dots { display: flex; gap: 8px; }
+.back-dots button { width: 14px; height: 14px; border-radius: 50%; border: 0; padding: 0; }
+.feel-ok { background: var(--muted); }
+.feel-tight { background: var(--warn); }
+.feel-hurting { background: var(--danger); }
+.back-detail { display: flex; flex-direction: column; gap: 8px; }
 .suggest-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .suggest-list button { text-align: left; min-height: 44px; }
 .timer { font-size: 48px; font-weight: 300; font-variant-numeric: tabular-nums; }

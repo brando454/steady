@@ -67,6 +67,12 @@ const TOOLS = [
   { name: "get_catchups", description: "Open catch-up suggestions for muscle groups behind their weekly target. Each one is 1 or 2 sets on the next scheduled workout. Nothing is added until it is accepted in the app.", inputSchema: { type: "object", properties: { date: { type: "string" } } } },
   { name: "update_muscle_tags", description: "Set the primary and secondary muscle groups on one exercise. Muscles are quads, glutes, hamstrings, chest, upper_back, shoulders, biceps, triceps, core, calves. Does not change logged history.", inputSchema: { type: "object", properties: { exerciseId: { type: "string" }, primary: { type: "array", items: { type: "string" } }, secondary: { type: "array", items: { type: "string" } } }, required: ["exerciseId", "primary"] } },
   { name: "update_muscle_target", description: "Set the weekly set target for one muscle group. minSets is the low end, maxSets the high end.", inputSchema: { type: "object", properties: { muscle: { type: "string" }, minSets: { type: "number" }, maxSets: { type: "number" } }, required: ["muscle", "minSets", "maxSets"] } },
+  { name: "get_exercise_settings", description: "Machine setup notes for one exercise, or every exercise that has any. Fields are seat, pad, handle, pin, and note. They belong to the exercise, so a swap shows the new exercise's settings.", inputSchema: { type: "object", properties: { exerciseId: { type: "string" } } } },
+  { name: "update_exercise_settings", description: "Set machine setup notes on one exercise. Send seat, pad, handle, pin, or note. Omit a field to leave it. Send null or an empty string to clear it. These are not tied to a session.", inputSchema: { type: "object", properties: { exerciseId: { type: "string" }, seat: { type: ["string", "null"] }, pad: { type: ["string", "null"] }, handle: { type: ["string", "null"] }, pin: { type: ["string", "null"] }, note: { type: ["string", "null"] } }, required: ["exerciseId"] } },
+  { name: "set_weekly_goal", description: "Set how many completed workouts make the week a win. Default is 3 of the 4 planned days. Quick workouts and home workouts count. Move breaks do not.", inputSchema: { type: "object", properties: { target: { type: "number" } }, required: ["target"] } },
+  { name: "get_back_trend", description: "Back feel (usual, tight, or hurting) for completed workouts over recent weeks, with the exercises in each session and the one before it. text is a plain summary.", inputSchema: { type: "object", properties: { weeks: { type: "number" } } } },
+  { name: "get_deload_status", description: "Whether this week is a lighter week. Sets drop by about a third, weights hold, and catch-up offers are hidden. suggestion is present when several hurting sessions could start the lighter week early.", inputSchema: { type: "object", properties: { date: { type: "string" } } } },
+  { name: "set_deload_schedule", description: "Set how often a lighter week happens. every is the week number, default 6. 0 turns lighter weeks off. postpone moves the current lighter week to next week. skip drops this lighter week without moving it.", inputSchema: { type: "object", properties: { every: { type: "number" }, postpone: { type: "boolean" }, skip: { type: "boolean" }, date: { type: "string" } } } },
 ];
 
 function sendRpc(req: Request, res: Response, body: unknown, status = 200) {
@@ -263,6 +269,35 @@ async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, 
     const updated = await updateMuscleTags(cleanText(args.exerciseId, "Exercise", 80), args.primary, args.secondary);
     await store.insertAudit({ action: "update_muscle_tags", targetKind: "plan", targetId: updated.id, clientName: client }, now);
     return updated;
+  }
+  if (name === "get_exercise_settings" || name === "update_exercise_settings" || name === "set_weekly_goal" || name === "get_back_trend" || name === "get_deload_status" || name === "set_deload_schedule") {
+    const plan = await import("../weekplan");
+    const date = typeof args.date === "string" && args.date ? args.date : undefined;
+    if (name === "get_exercise_settings") return plan.getExerciseSettings(typeof args.exerciseId === "string" && args.exerciseId ? args.exerciseId : undefined);
+    if (name === "update_exercise_settings") {
+      const exerciseId = cleanText(args.exerciseId, "Exercise", 80);
+      const settings = await plan.updateExerciseSettings(exerciseId, args);
+      await store.insertAudit({ action: "update_exercise_settings", targetKind: "plan", targetId: exerciseId, clientName: client }, now);
+      return { settings };
+    }
+    if (name === "set_weekly_goal") {
+      const target = numberOrNull(args.target, "Goal", 7);
+      if (target == null) throw new HttpError(400, "Send a weekly goal");
+      const saved = await plan.setWeeklyGoal(target);
+      await store.insertAudit({ action: "set_weekly_goal", targetKind: "plan", targetId: null, clientName: client }, now);
+      return saved;
+    }
+    if (name === "get_back_trend") return plan.backTrend(typeof args.weeks === "number" ? args.weeks : 12);
+    if (name === "get_deload_status") return plan.deloadStatus(date);
+    if (args.postpone === true && args.skip === true) throw new HttpError(400, "Postpone or skip, not both");
+    if (typeof args.every === "number") await plan.setDeloadEvery(args.every);
+    let status = await plan.deloadStatus(date);
+    if (args.postpone === true) status = await plan.postponeDeload(date);
+    if (args.skip === true) status = await plan.skipDeload(date);
+    if (typeof args.every === "number" || args.postpone === true || args.skip === true) {
+      await store.insertAudit({ action: "set_deload_schedule", targetKind: "plan", targetId: null, clientName: client }, now);
+    }
+    return status;
   }
   if (name === "update_muscle_target") {
     const { updateMuscleTarget } = await import("../data");
