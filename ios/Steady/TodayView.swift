@@ -62,6 +62,21 @@ struct TodayView: View {
               PrimaryButton(title: startLabel(suggestion), enabled: !model.busy) {
                 model.startDay(suggestion.dayId, place: suggestion.place ?? "gym")
               }
+              ForEach((model.coverage?.catchups ?? []).filter { $0.dayId == suggestion.dayId }) { offer in
+                VStack(alignment: .leading, spacing: 8) {
+                  Text("Add \(offer.sets) \(offer.sets == 1 ? "set" : "sets") of \(offer.exerciseName) for \(offer.label.lowercased()).")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Theme.text)
+                  HStack(spacing: 20) {
+                    Button("Add") { model.acceptCatchup(offer.id) }
+                      .font(.system(size: 15, weight: .semibold))
+                    Button("Not now") { model.dismissCatchup(offer.id) }
+                      .font(.system(size: 15, weight: .semibold))
+                      .foregroundStyle(Theme.muted)
+                  }
+                }
+                .padding(.top, 12)
+              }
             }
           }
         } else {

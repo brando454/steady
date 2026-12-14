@@ -3,7 +3,7 @@ import { api, messageOf } from "../api";
 import { msUntilNextCivilMidnight } from "../../shared/dayRollover";
 import { shouldCelebrate } from "../../shared/logic";
 import { civilDate } from "../../shared/time";
-import type { SessionDTO, TodayDTO } from "../../shared/types";
+import type { CoverageDTO, SessionDTO, TodayDTO } from "../../shared/types";
 import { DayGlucoseChart } from "../DayGlucose";
 import { WorkoutGlucoseView } from "../WorkoutGlucose";
 import { Banner, useNav } from "../ui";
@@ -15,6 +15,7 @@ export function TodayScreen() {
   const [busy, setBusy] = useState(false);
   const [editingNote, setEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
+  const [coverage, setCoverage] = useState<CoverageDTO | null>(null);
 
   useEffect(() => {
     let stop = false;
@@ -32,19 +33,31 @@ export function TodayScreen() {
           if (!stop) setError(messageOf(err));
         });
     };
+    const loadCoverage = () => {
+      api<CoverageDTO>("/api/coverage")
+        .then((data) => {
+          if (!stop) setCoverage(data);
+        })
+        .catch(() => undefined);
+    };
     const arm = () => {
       timer = window.setTimeout(() => {
         load();
+        loadCoverage();
         arm();
       }, msUntilNextCivilMidnight(new Date()));
     };
     const onVisible = () => {
-      if (document.visibilityState === "visible") load();
+      if (document.visibilityState === "visible") {
+        load();
+        loadCoverage();
+      }
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("pageshow", onVisible);
     arm();
     load();
+    loadCoverage();
     return () => {
       stop = true;
       window.clearTimeout(timer);
@@ -74,6 +87,16 @@ export function TodayScreen() {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [today?.suggestion?.sessionId, today?.suggestion?.glucose?.inProgress]);
+
+  async function respondCatchup(id: string, action: "accept" | "dismiss") {
+    setError(null);
+    try {
+      await api(`/api/catchups/${id}/${action}`, { method: "POST", body: "{}" });
+      setCoverage(await api<CoverageDTO>("/api/coverage"));
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }
 
   async function start(dayId: string, place: "gym" | "home") {
     setBusy(true);
@@ -136,6 +159,23 @@ export function TodayScreen() {
           <button type="button" className="primary" disabled={busy} onClick={() => start(suggestion.dayId, suggestion.place === "home" ? "home" : "gym")}>
             {startLabel}
           </button>
+          {(coverage?.catchups ?? [])
+            .filter((offer) => offer.dayId === suggestion.dayId)
+            .map((offer) => (
+              <div key={offer.id} className="catchup">
+                <p>
+                  Add {offer.sets} {offer.sets === 1 ? "set" : "sets"} of {offer.exerciseName} for {offer.label.toLowerCase()}. About ten minutes at most.
+                </p>
+                <div className="catchup-actions">
+                  <button type="button" className="linkish" onClick={() => void respondCatchup(offer.id, "accept")}>
+                    Add
+                  </button>
+                  <button type="button" className="linkish" onClick={() => void respondCatchup(offer.id, "dismiss")}>
+                    Not now
+                  </button>
+                </div>
+              </div>
+            ))}
         </section>
       ) : (
         <section className="card">

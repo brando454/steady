@@ -49,7 +49,9 @@ import {
   startSession,
   setSessionPlace,
   suggestExercises,
-  setBackHurting,
+  setBackFeel,
+  acceptCatchup,
+  dismissCatchup,
   acceptHint,
   logExerciseSets,
   getCoverage,
@@ -218,7 +220,14 @@ export function createApp(passcode: string) {
     res.json(await startSession(dayId, place));
   }));
   app.post("/api/sessions/:id/place", asyncRoute(async (req, res) => res.json(await setSessionPlace(req.params.id, req.body?.place))));
-  app.post("/api/sessions/:id/back", asyncRoute(async (req, res) => res.json(await setBackHurting(req.params.id, req.body?.hurting === true))));
+  app.post("/api/sessions/:id/back", asyncRoute(async (req, res) => {
+    const feel = req.body?.feel === "tight" || req.body?.feel === "hurting" || req.body?.feel === "ok"
+      ? req.body.feel
+      : req.body?.hurting === true
+        ? "hurting"
+        : "ok";
+    res.json(await setBackFeel(req.params.id, feel));
+  }));
   app.post("/api/sessions/:id/hint", asyncRoute(async (req, res) => res.json(await acceptHint(req.params.id, req.body ?? {}))));
   app.post("/api/session-exercises/:id/log-all", asyncRoute(async (req, res) => res.json(await logExerciseSets(req.params.id))));
   app.get("/api/sessions/:id", asyncRoute(async (req, res) => {
@@ -253,7 +262,12 @@ export function createApp(passcode: string) {
   app.delete("/api/sets/:id", asyncRoute(async (req, res) => res.json(await deleteSet(req.params.id))));
 
   app.get("/api/exercises/suggest", asyncRoute(async (req, res) => res.json(await suggestExercises(req.query.q, req.query.exerciseId))));
-  app.get("/api/coverage", asyncRoute(async (req, res) => res.json(await getCoverage(typeof req.query.date === "string" ? req.query.date : undefined))));
+  app.get("/api/coverage", asyncRoute(async (req, res) => res.json(await getCoverage(
+    typeof req.query.date === "string" ? req.query.date : undefined,
+    typeof req.query.sessionId === "string" ? req.query.sessionId : undefined,
+  ))));
+  app.post("/api/catchups/:id/accept", asyncRoute(async (req, res) => res.json(await acceptCatchup(req.params.id))));
+  app.post("/api/catchups/:id/dismiss", asyncRoute(async (req, res) => res.json(await dismissCatchup(req.params.id))));
   app.post("/api/quick", asyncRoute(async (req, res) => res.status(201).json(await startQuickWorkout(req.body ?? {}))));
   app.get("/api/history", asyncRoute(async (_req, res) => res.json(await listHistory())));
   app.get("/api/exercises/:id/history", asyncRoute(async (req, res) => res.json(await exerciseHistory(req.params.id))));

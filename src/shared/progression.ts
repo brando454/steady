@@ -19,19 +19,24 @@ function hitTop(session: LoggedSession, repTop: number): boolean {
   return session.reps.length > 0 && session.reps.every((rep) => rep >= repTop);
 }
 
-/** Double progression. Nothing is applied until he taps it. A back-flagged session does not push. */
+/** Double progression. Nothing is applied until he taps it. A tight or hurting session does not push. */
 export function progressionHint(input: {
   backHurting: boolean;
+  feel?: "ok" | "tight" | "hurting";
   repTop: number;
   sessions: LoggedSession[];
   swapExerciseId?: string | null;
   swapName?: string | null;
 }): ProgressionHint | null {
-  if (input.backHurting) {
+  const feel = input.feel ?? (input.backHurting ? "hurting" : "ok");
+  if (feel === "tight" || feel === "hurting" || input.backHurting) {
+    const tight = feel === "tight" && !input.backHurting;
     return {
       kind: "hold",
-      label: "Holding steady while your back settles",
-      reason: "This session is flagged as a back day, so Steady is not suggesting more weight.",
+      label: tight ? "Holding steady on a tight day" : "Holding steady while your back settles",
+      reason: tight
+        ? "This is a tight-but-moving day, so Steady is not suggesting more weight."
+        : "This session is flagged as a back day, so Steady is not suggesting more weight.",
       weightLb: null,
       swapExerciseId: null,
       swapName: null,

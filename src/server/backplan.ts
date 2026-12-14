@@ -1,4 +1,5 @@
 import { BACK_SAFE_DAYS, GENTLE_EXERCISES, OLD_PROGRAM_DAY_IDS, type PlanExerciseSeed } from "../shared/backplan";
+import { LESS_BACK_FRIENDLY_IDS, SPINE_LOAD_IDS } from "../shared/flare";
 import { DEFAULT_MUSCLE_TARGETS } from "../shared/muscles";
 import { homeExerciseId } from "../shared/home";
 
@@ -88,6 +89,11 @@ export async function installBackSafePlan(client: Db): Promise<void> {
       );
     }
   }
+  await client.query("UPDATE exercises SET spine_load = true WHERE id = ANY($1::text[])", [SPINE_LOAD_IDS]);
+  await client.query("UPDATE exercises SET back_friendly = false WHERE id = ANY($1::text[])", [LESS_BACK_FRIENDLY_IDS]);
+  await client.query(
+    "UPDATE exercises SET gentle_exercise_id = 'bird-dog' WHERE id = 'suitcase-carry' AND gentle_exercise_id IS NULL",
+  );
   await client.query("UPDATE program_days SET archived = true WHERE id = ANY($1::text[])", [OLD_PROGRAM_DAY_IDS]);
   for (const target of DEFAULT_MUSCLE_TARGETS) {
     await client.query(

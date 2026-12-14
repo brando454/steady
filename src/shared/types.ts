@@ -86,10 +86,38 @@ export type SessionDTO = {
   /** gym or home. Older sessions are gym. */
   place?: "gym" | "home";
   backHurting?: boolean;
+  /** ok, tight, or hurting. Older clients only read backHurting. */
+  backFeel?: "ok" | "tight" | "hurting";
   quick?: boolean;
 };
 
 export type { ProgressionHint };
+
+export type CatchupOfferDTO = {
+  id: string;
+  dayId: string;
+  dayName: string;
+  muscle: string;
+  label: string;
+  exerciseId: string;
+  exerciseName: string;
+  sets: number;
+};
+
+export type CoverageDTO = {
+  weekStart: string;
+  groups: {
+    muscle: string;
+    label: string;
+    sets: number;
+    minSets: number;
+    maxSets: number;
+    behind: boolean;
+    daysSince: number | null;
+    sessionSets?: number;
+  }[];
+  catchups: CatchupOfferDTO[];
+};
 
 export type DayDTO = {
   id: string;
