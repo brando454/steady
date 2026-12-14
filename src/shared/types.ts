@@ -70,6 +70,16 @@ export type SessionExerciseDTO = {
   swaps: { id: string; name: string }[];
   sets: SetDTO[];
   hint?: ProgressionHint | null;
+  /** Per-exercise machine setup. Null when nothing is saved. Follows the current exercise id. */
+  machine?: {
+    exerciseId: string;
+    seat: string | null;
+    pad: string | null;
+    handle: string | null;
+    pin: string | null;
+    note: string | null;
+    line: string;
+  } | null;
 };
 
 export type SessionDTO = {
@@ -223,6 +233,19 @@ export type TodayDTO = {
   weekDone: number;
   weekTotal: number;
   dayNote?: string | null;
+  weekGoal?: {
+    done: number;
+    target: number;
+    hit: boolean;
+    weeks: { weekStart: string; done: number; target: number; hit: boolean }[];
+  };
+  deload?: {
+    weekStart: string;
+    active: boolean;
+    every: number;
+    banner: string | null;
+    suggestion: { replaceWeek: string } | null;
+  };
 };
 
 export type SettingsDTO = {

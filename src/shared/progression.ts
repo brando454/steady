@@ -23,12 +23,23 @@ function hitTop(session: LoggedSession, repTop: number): boolean {
 export function progressionHint(input: {
   backHurting: boolean;
   feel?: "ok" | "tight" | "hurting";
+  lighterWeek?: boolean;
   repTop: number;
   sessions: LoggedSession[];
   swapExerciseId?: string | null;
   swapName?: string | null;
 }): ProgressionHint | null {
   const feel = input.feel ?? (input.backHurting ? "hurting" : "ok");
+  if (input.lighterWeek && feel === "ok" && !input.backHurting) {
+    return {
+      kind: "hold",
+      label: "Holding the same weight this week",
+      reason: "This is a lighter week, so Steady is not suggesting more weight.",
+      weightLb: null,
+      swapExerciseId: null,
+      swapName: null,
+    };
+  }
   if (feel === "tight" || feel === "hurting" || input.backHurting) {
     const tight = feel === "tight" && !input.backHurting;
     return {

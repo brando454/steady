@@ -180,6 +180,24 @@ ALTER TABLE sessions ADD COLUMN IF NOT EXISTS quick boolean NOT NULL DEFAULT fal
 ALTER TABLE exercises ADD COLUMN IF NOT EXISTS spine_load boolean NOT NULL DEFAULT false;
 ALTER TABLE exercises ADD COLUMN IF NOT EXISTS back_friendly boolean NOT NULL DEFAULT true;
 ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS feel_base jsonb;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS weekly_goal integer NOT NULL DEFAULT 3;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS deload_every integer NOT NULL DEFAULT 6;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS deload_anchor date;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS deload_postpone_from date;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS deload_pull_week date;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS deload_pull_replaces date;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS deload_skip_week date;
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS deload_suggest_dismissed date;
+
+CREATE TABLE IF NOT EXISTS exercise_settings (
+  exercise_id text PRIMARY KEY REFERENCES exercises(id) ON DELETE CASCADE,
+  seat text,
+  pad text,
+  handle text,
+  pin text,
+  note text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE IF NOT EXISTS muscle_targets (
   muscle text PRIMARY KEY,

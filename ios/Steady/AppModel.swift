@@ -287,6 +287,14 @@ final class AppModel: ObservableObject {
     Task { await self.loadSessionCoverageNow(id) }
   }
 
+  func saveMachine(exerciseId: String, seat: String, pad: String, handle: String, pin: String, note: String) {
+    enqueue { await self.saveMachineNow(exerciseId: exerciseId, seat: seat, pad: pad, handle: handle, pin: pin, note: note) }
+  }
+
+  func postponeDeload() { enqueue { await self.changeDeload { try await self.api.postponeDeload() } } }
+  func pullDeload() { enqueue { await self.changeDeload { try await self.api.pullDeload() } } }
+  func dismissDeload() { enqueue { await self.changeDeload { try await self.api.dismissDeload() } } }
+
   func acceptHint(sessionId: String, exerciseId: String, kind: String, weightLb: Double?, swapId: String?) {
     enqueue { await self.acceptHintNow(sessionId: sessionId, exerciseId: exerciseId, kind: kind, weightLb: weightLb, swapId: swapId) }
   }
@@ -590,6 +598,35 @@ final class AppModel: ObservableObject {
     do {
       try await api.dismissCatchup(id)
       coverage = try? await api.coverage()
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  private func saveMachineNow(exerciseId: String, seat: String, pad: String, handle: String, pin: String, note: String) async {
+    do {
+      let saved = try await api.saveMachine(exerciseId, seat: seat, pad: pad, handle: handle, pin: pin, note: note)
+      if var current = session {
+        current.exercises = current.exercises.map { exercise in
+          var next = exercise
+          if exercise.exerciseId == exerciseId { next.machine = saved }
+          return next
+        }
+        session = current
+      }
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  private func changeDeload(_ change: () async throws -> DeloadStatus) async {
+    do {
+      let status = try await change()
+      if var current = today {
+        current.deload = status
+        today = current
+      }
+      await refreshToday()
     } catch {
       banner = error.localizedDescription
     }

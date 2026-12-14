@@ -84,6 +84,25 @@ final class APIClient {
   func dismissCatchup(_ id: String) async throws {
     let _: OkResponse = try await send("POST", "/api/catchups/\(enc(id))/dismiss", body: [:])
   }
+  func saveMachine(_ id: String, seat: String, pad: String, handle: String, pin: String, note: String) async throws -> MachineSetup? {
+    struct Body: Decodable { var settings: MachineSetup? }
+    let body: Body = try await send(
+      "PUT",
+      "/api/exercises/\(enc(id))/settings",
+      body: [
+        "seat": AnyEncodable(seat),
+        "pad": AnyEncodable(pad),
+        "handle": AnyEncodable(handle),
+        "pin": AnyEncodable(pin),
+        "note": AnyEncodable(note),
+      ]
+    )
+    return body.settings
+  }
+  func backTrend() async throws -> BackTrend { try await send("GET", "/api/back-trend") }
+  func postponeDeload() async throws -> DeloadStatus { try await send("POST", "/api/deload/postpone", body: [:]) }
+  func pullDeload() async throws -> DeloadStatus { try await send("POST", "/api/deload/pull", body: [:]) }
+  func dismissDeload() async throws -> DeloadStatus { try await send("POST", "/api/deload/dismiss", body: [:]) }
   func startQuick(place: String, backHurting: Bool) async throws -> WorkoutSession {
     try await send("POST", "/api/quick", body: ["place": AnyEncodable(place), "backHurting": AnyEncodable(backHurting)])
   }

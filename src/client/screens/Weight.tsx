@@ -3,6 +3,7 @@ import { api, messageOf } from "../api";
 import type { CoverageDTO, WeightDTO } from "../../shared/types";
 import { reassertMainScroll } from "../scroll";
 import { Banner, TrendChart } from "../ui";
+import { BackTrendPanel } from "../weekplan";
 
 export function WeightScreen() {
   const [data, setData] = useState<WeightDTO | null>(null);
@@ -10,6 +11,7 @@ export function WeightScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [coverage, setCoverage] = useState<CoverageDTO | null>(null);
+  const [showBack, setShowBack] = useState(false);
   const seeded = useRef(false);
 
   useEffect(() => {
@@ -77,6 +79,8 @@ export function WeightScreen() {
   return (
     <>
       <h1>Progress</h1>
+      <button type="button" className="linkish" onClick={() => setShowBack(true)}>Back feel</button>
+      {showBack && <BackTrendPanel onClose={() => setShowBack(false)} />}
       <Banner text={error} />
       {coverage && coverage.groups.length > 0 && (
         <section className="card">

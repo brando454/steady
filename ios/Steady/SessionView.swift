@@ -8,6 +8,9 @@ struct SessionView: View {
   @State private var confirmFinish = false
   @State private var confirmDiscard = false
   @State private var showMuscles = false
+  @State private var showBack = false
+  @State private var backAfterMuscles = false
+  @State private var settingsExercise: SessionExercise?
   @FocusState private var focusedField: SetField?
 
   var body: some View {
@@ -60,8 +63,19 @@ struct SessionView: View {
     .sheet(item: $swapExercise) { exercise in
       SwapSheet(exercise: exercise) { swapExercise = nil }
     }
-    .sheet(isPresented: $showMuscles) {
-      MuscleWeekSheet(sessionId: sessionId)
+    .sheet(isPresented: $showMuscles, onDismiss: {
+      if backAfterMuscles {
+        backAfterMuscles = false
+        showBack = true
+      }
+    }) {
+      MuscleWeekSheet(sessionId: sessionId) { backAfterMuscles = true }
+    }
+    .sheet(isPresented: $showBack) {
+      BackTrendSheet()
+    }
+    .sheet(item: $settingsExercise) { exercise in
+      MachineSettingsSheet(exerciseId: exercise.exerciseId, name: exercise.name, current: exercise.machine) {}
     }
     .confirmationDialog("Finish this workout?", isPresented: $confirmFinish, titleVisibility: .visible) {
       Button("Finish") { model.finishWorkout() }
@@ -198,6 +212,14 @@ struct SessionView: View {
           Text(exercise.skipped == true ? "Skipped" : "Last time: \(exercise.lastTime). PR \(exercise.prLine)")
             .font(.system(size: 12, weight: .regular))
             .foregroundStyle(Theme.muted)
+          if exercise.skipped != true {
+            Button { settingsExercise = exercise } label: {
+              Text(exercise.machine?.line ?? "Add machine settings")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.muted)
+            }
+            .buttonStyle(.plain)
+          }
         }
         .id(exercise.id)
       }
@@ -336,6 +358,14 @@ struct SessionView: View {
           Text(exercise.isCardio ? exercise.repsLabel : "Last time: \(exercise.lastTime). PR \(exercise.prLine)")
             .font(.system(size: 13))
             .foregroundStyle(Theme.muted)
+          Button {
+            settingsExercise = exercise
+          } label: {
+            Text(exercise.machine?.line ?? "Add machine settings")
+              .font(.system(size: 13))
+              .foregroundStyle(Theme.muted)
+          }
+          .buttonStyle(.plain)
           if let hint = exercise.hint, session.completedAt == nil {
             ExerciseHintRow(sessionId: session.id, exerciseId: exercise.id, hint: hint)
           }
@@ -766,6 +796,7 @@ struct SwapSheet: View {
 
 private struct MuscleWeekSheet: View {
   var sessionId: String
+  var openBack: () -> Void
   @EnvironmentObject private var model: AppModel
   @Environment(\.dismiss) private var dismiss
 
@@ -784,6 +815,12 @@ private struct MuscleWeekSheet: View {
         Text("Sets so far, including this workout.")
           .font(.system(size: 15))
           .foregroundStyle(Theme.muted)
+        Button("Back feel") {
+          openBack()
+          dismiss()
+        }
+        .font(.system(size: 15, weight: .semibold))
+        .foregroundStyle(Theme.accent)
         if let groups = model.sessionCoverage?.groups {
           ForEach(groups) { group in
             VStack(alignment: .leading, spacing: 6) {

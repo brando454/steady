@@ -7,6 +7,7 @@ struct TodayView: View {
       @State private var showNote = false
       @State private var noteDraft = ""
       @State private var showQuick = false
+      @State private var showWeeks = false
 
   var body: some View {
     ScreenStack {
@@ -21,7 +22,13 @@ struct TodayView: View {
         .font(.system(size: 22, weight: .semibold))
         .foregroundStyle(Theme.text)
         .padding(.bottom, 4)
+      if let goal = model.today?.weekGoal {
+        WeekGoalRow(goal: goal) { showWeeks = true }
+      }
       BannerText(text: model.banner)
+      if let deload = model.today?.deload {
+        DeloadNote(deload: deload)
+      }
       if let today = model.today {
         Card {
           HStack(alignment: .firstTextBaseline) {
@@ -170,6 +177,9 @@ struct TodayView: View {
         }
       }
       .presentationDetents([.medium])
+    }
+    .sheet(isPresented: $showWeeks) {
+      EarlierWeeksSheet(weeks: model.today?.weekGoal?.weeks ?? [])
     }
     .sheet(isPresented: $showQuick) {
       QuickStartSheet { place, hurting in
