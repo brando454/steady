@@ -181,6 +181,31 @@ body.logging .main {
   font-weight: 600;
 }
 .mode-toggle button.on { background: var(--card); color: var(--text); }
+.feel-note { margin: 4px 0 12px; }
+.muscle-open { margin: 4px 0 16px; }
+.muscle-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(20, 24, 22, 0.28);
+}
+.muscle-card {
+  width: min(520px, 100%);
+  max-height: 70vh;
+  overflow: auto;
+  background: var(--card);
+  border-radius: 18px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.muscle-row { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; }
+.catchup-actions { display: flex; gap: 16px; margin-top: 8px; }
 .suggest-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .suggest-list button { text-align: left; min-height: 44px; }
 .timer { font-size: 48px; font-weight: 300; font-variant-numeric: tabular-nums; }

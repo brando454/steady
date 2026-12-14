@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, messageOf } from "../api";
-import type { WeightDTO } from "../../shared/types";
+import type { CoverageDTO, WeightDTO } from "../../shared/types";
 import { reassertMainScroll } from "../scroll";
 import { Banner, TrendChart } from "../ui";
 
@@ -9,10 +9,16 @@ export function WeightScreen() {
   const [weight, setWeight] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [coverage, setCoverage] = useState<CoverageDTO | null>(null);
   const seeded = useRef(false);
 
   useEffect(() => {
     let stop = false;
+    api<CoverageDTO>("/api/coverage")
+      .then((next) => {
+        if (!stop) setCoverage(next);
+      })
+      .catch(() => undefined);
     api<WeightDTO>("/api/weights")
       .then((next) => {
         if (stop) return;
@@ -29,6 +35,16 @@ export function WeightScreen() {
       stop = true;
     };
   }, []);
+
+  async function respondCatchup(id: string, action: "accept" | "dismiss") {
+    setError(null);
+    try {
+      await api(`/api/catchups/${id}/${action}`, { method: "POST", body: "{}" });
+      setCoverage(await api<CoverageDTO>("/api/coverage"));
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }
 
   async function save() {
     setBusy(true);
@@ -62,6 +78,37 @@ export function WeightScreen() {
     <>
       <h1>Progress</h1>
       <Banner text={error} />
+      {coverage && coverage.groups.length > 0 && (
+        <section className="card">
+          <h2>Muscle coverage</h2>
+          {coverage.groups.filter((group) => group.behind).length === 0 ? (
+            <p className="quiet">Every group is in range this week.</p>
+          ) : (
+            coverage.groups
+              .filter((group) => group.behind)
+              .map((group) => (
+                <p key={group.muscle}>
+                  {group.label} <span className="quiet">{group.sets} of {group.minSets} sets</span>
+                </p>
+              ))
+          )}
+          {coverage.catchups.map((offer) => (
+            <div key={offer.id} className="catchup">
+              <p>
+                {offer.label} is behind. Add {offer.sets} {offer.sets === 1 ? "set" : "sets"} of {offer.exerciseName} to {offer.dayName}.
+              </p>
+              <div className="catchup-actions">
+                <button type="button" className="linkish" onClick={() => void respondCatchup(offer.id, "accept")}>
+                  Add
+                </button>
+                <button type="button" className="linkish" onClick={() => void respondCatchup(offer.id, "dismiss")}>
+                  Not now
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
       {data && (
         <>
           <section className="card">

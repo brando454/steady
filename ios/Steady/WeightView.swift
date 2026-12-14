@@ -35,6 +35,21 @@ private struct CoverageCard: View {
         Button(showAll ? "Show only what's behind" : "See all groups") { showAll.toggle() }
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(Theme.accent)
+        ForEach(model.coverage?.catchups ?? []) { offer in
+          VStack(alignment: .leading, spacing: 8) {
+            Text("\(offer.label) is behind. Add \(offer.sets) \(offer.sets == 1 ? "set" : "sets") of \(offer.exerciseName) to \(offer.dayName).")
+              .font(.system(size: 15))
+              .foregroundStyle(Theme.text)
+            HStack(spacing: 20) {
+              Button("Add") { model.acceptCatchup(offer.id) }
+                .font(.system(size: 15, weight: .semibold))
+              Button("Not now") { model.dismissCatchup(offer.id) }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.muted)
+            }
+          }
+          .padding(.top, 8)
+        }
       }
     }
   }

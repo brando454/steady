@@ -55,12 +55,25 @@ struct CoverageGroup: Codable, Hashable, Identifiable {
   var maxSets: Double
   var behind: Bool
   var daysSince: Int?
+  var sessionSets: Double? = nil
   var id: String { muscle }
+}
+
+struct CatchupOffer: Codable, Identifiable, Hashable {
+  var id: String
+  var dayId: String
+  var dayName: String
+  var muscle: String
+  var label: String
+  var exerciseId: String
+  var exerciseName: String
+  var sets: Int
 }
 
 struct Coverage: Codable {
   var weekStart: String
   var groups: [CoverageGroup]
+  var catchups: [CatchupOffer]? = nil
 }
 
 struct ExerciseHint: Codable, Hashable {
@@ -84,6 +97,7 @@ struct WorkoutSession: Codable, Identifiable, Hashable {
   var glucose: WorkoutGlucose?
   var place: String? = nil
   var backHurting: Bool? = nil
+  var backFeel: String? = nil
   var quick: Bool? = nil
 
   var isLocal: Bool { id.hasPrefix("local-") }

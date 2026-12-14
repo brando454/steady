@@ -45,6 +45,7 @@ final class AppModel: ObservableObject {
   @Published var civilToday = Boise.civil()
   @Published var today: Today?
   @Published var coverage: Coverage?
+  @Published var sessionCoverage: Coverage?
   @Published var week: WeekPlan?
   @Published var program: Program?
   @Published var session: WorkoutSession?
@@ -265,12 +266,25 @@ final class AppModel: ObservableObject {
     enqueue { await self.startDayNow(dayId, place: place) }
   }
 
-  func setBack(_ id: String, _ hurting: Bool) {
+  func setBack(_ id: String, feel: String) {
     if var current = session, current.id == id {
-      current.backHurting = hurting
+      current.backFeel = feel
+      current.backHurting = feel == "hurting"
       session = current
     }
-    enqueue { await self.setBackNow(id, hurting) }
+    enqueue { await self.setBackNow(id, feel: feel) }
+  }
+
+  func acceptCatchup(_ id: String) {
+    enqueue { await self.acceptCatchupNow(id) }
+  }
+
+  func dismissCatchup(_ id: String) {
+    enqueue { await self.dismissCatchupNow(id) }
+  }
+
+  func loadSessionCoverage(_ id: String) {
+    Task { await self.loadSessionCoverageNow(id) }
   }
 
   func acceptHint(sessionId: String, exerciseId: String, kind: String, weightLb: Double?, swapId: String?) {
@@ -548,13 +562,42 @@ final class AppModel: ObservableObject {
 
   func remember(key: String, anchor: String) { scrollAnchor[key] = anchor }
 
-  private func setBackNow(_ id: String, _ hurting: Bool) async {
+  private func setBackNow(_ id: String, feel: String) async {
     guard !id.hasPrefix("local-") else { return }
+    stayOnExerciseId = workingExerciseId
+    defer { stayOnExerciseId = nil }
     do {
-      adopt(try await api.setBack(id, hurting: hurting), keepDrafts: true)
+      adopt(try await api.setBack(id, feel: feel), keepDrafts: true)
     } catch {
       banner = error.localizedDescription
     }
+  }
+
+  private func acceptCatchupNow(_ id: String) async {
+    do {
+      if let next = try await api.acceptCatchup(id) {
+        stayOnExerciseId = workingExerciseId
+        defer { stayOnExerciseId = nil }
+        adopt(next, keepDrafts: true)
+      }
+      coverage = try? await api.coverage()
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  private func dismissCatchupNow(_ id: String) async {
+    do {
+      try await api.dismissCatchup(id)
+      coverage = try? await api.coverage()
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  private func loadSessionCoverageNow(_ id: String) async {
+    guard !id.hasPrefix("local-") else { return }
+    sessionCoverage = try? await api.coverage(sessionId: id)
   }
 
   private func acceptHintNow(sessionId: String, exerciseId: String, kind: String, weightLb: Double?, swapId: String?) async {

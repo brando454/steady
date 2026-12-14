@@ -7,6 +7,7 @@ struct SessionView: View {
   @State private var swapExercise: SessionExercise?
   @State private var confirmFinish = false
   @State private var confirmDiscard = false
+  @State private var showMuscles = false
   @FocusState private var focusedField: SetField?
 
   var body: some View {
@@ -59,6 +60,9 @@ struct SessionView: View {
     .sheet(item: $swapExercise) { exercise in
       SwapSheet(exercise: exercise) { swapExercise = nil }
     }
+    .sheet(isPresented: $showMuscles) {
+      MuscleWeekSheet(sessionId: sessionId)
+    }
     .confirmationDialog("Finish this workout?", isPresented: $confirmFinish, titleVisibility: .visible) {
       Button("Finish") { model.finishWorkout() }
       Button("Cancel", role: .cancel) {}
@@ -88,12 +92,31 @@ struct SessionView: View {
       Text(session.place == "home" ? "KB, 12s, and bands" : "As programmed")
         .font(.system(size: 13))
         .foregroundStyle(Theme.muted)
-      Toggle("Back hurting today", isOn: Binding(
-        get: { session.backHurting == true },
-        set: { model.setBack(session.id, $0) }
-      ))
-      .font(.system(size: 14))
-      .tint(Theme.accent)
+      Picker("Back", selection: Binding(
+        get: { session.backFeel ?? (session.backHurting == true ? "hurting" : "ok") },
+        set: { model.setBack(session.id, feel: $0) }
+      )) {
+        Text("Usual").tag("ok")
+        Text("Tight").tag("tight")
+        Text("Hurting").tag("hurting")
+      }
+      .pickerStyle(.segmented)
+      if (session.backFeel ?? (session.backHurting == true ? "hurting" : "ok")) == "tight" {
+        Text("One less set on the heavier lifts, and a gentler swap where it matters.")
+          .font(.system(size: 13))
+          .foregroundStyle(Theme.muted)
+      } else if session.backFeel == "hurting" || session.backHurting == true {
+        Text("The gentler version. No extra weight today.")
+          .font(.system(size: 13))
+          .foregroundStyle(Theme.muted)
+      }
+      Button { showMuscles = true } label: {
+        Text("Muscles")
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(Theme.accent)
+          .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      }
+      .buttonStyle(.plain)
     }
     if let note = session.rampNote, !note.isEmpty {
       Text(note).font(.system(size: 13)).foregroundStyle(Theme.warn)
@@ -738,6 +761,58 @@ struct SwapSheet: View {
         }
       }
     }
+  }
+}
+
+private struct MuscleWeekSheet: View {
+  var sessionId: String
+  @EnvironmentObject private var model: AppModel
+  @Environment(\.dismiss) private var dismiss
+
+  private var logged: Int {
+    guard let session = model.session else { return 0 }
+    return session.exercises.reduce(0) { count, exercise in
+      count + exercise.sets.filter { $0.loggedAt != nil }.count
+    }
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScreenStack {
+        Text("This week")
+          .font(.system(size: 22, weight: .semibold))
+        Text("Sets so far, including this workout.")
+          .font(.system(size: 15))
+          .foregroundStyle(Theme.muted)
+        if let groups = model.sessionCoverage?.groups {
+          ForEach(groups) { group in
+            VStack(alignment: .leading, spacing: 6) {
+              HStack(alignment: .firstTextBaseline) {
+                Text(group.label).font(.system(size: 16, weight: .semibold))
+                Spacer(minLength: 12)
+                Text("\(Format.qty(group.sets)) of \(Format.qty(group.minSets))")
+                  .font(.system(size: 14))
+                  .foregroundStyle(Theme.muted)
+              }
+              if let sessionSets = group.sessionSets, sessionSets > 0 {
+                Text("\(Format.qty(sessionSets)) in this workout")
+                  .font(.system(size: 13))
+                  .foregroundStyle(Theme.muted)
+              }
+            }
+            .padding(.vertical, 8)
+          }
+        } else {
+          Text("Loading…").font(.system(size: 15)).foregroundStyle(Theme.muted)
+        }
+      }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+      }
+    }
+    .presentationDetents([.medium, .large])
+    .onAppear { model.loadSessionCoverage(sessionId) }
+    .onChange(of: logged) { _, _ in model.loadSessionCoverage(sessionId) }
   }
 }
 

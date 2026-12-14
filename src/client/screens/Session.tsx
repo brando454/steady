@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
 import { api, messageOf } from "../api";
-import type { GlucoseDTO, SessionDTO, SessionExerciseDTO, SetDTO } from "../../shared/types";
+import type { CoverageDTO, GlucoseDTO, SessionDTO, SessionExerciseDTO, SetDTO } from "../../shared/types";
 import { commitFocusedSetDraft } from "../../shared/logic";
 import { exerciseBlocks, restSecondsForRound } from "../../shared/superset";
 import { laterOpenExercise, nextOpenSet, setIsOpen } from "../../shared/live";
@@ -124,6 +124,8 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
   const [logPressed, setLogPressed] = useState(false);
   const logging = useRef(false);
   const [ask, setAsk] = useState<null | "finish" | "discard">(null);
+  const [muscles, setMuscles] = useState<CoverageDTO | null>(null);
+  const [showMuscles, setShowMuscles] = useState(false);
   const patchTimer = useRef<number | null>(null);
   const revealedSession = useRef<string | null>(null);
   const buzzed = useRef(false);
@@ -156,6 +158,20 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
       stop = true;
     };
   }, [sessionId]);
+
+  const loggedSets = session?.exercises.reduce((sum, exercise) => sum + exercise.sets.filter((set) => set.loggedAt).length, 0) ?? 0;
+  useEffect(() => {
+    if (!showMuscles) return;
+    let stop = false;
+    api<CoverageDTO>(`/api/coverage?sessionId=${encodeURIComponent(sessionId)}`)
+      .then((data) => {
+        if (!stop) setMuscles(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      stop = true;
+    };
+  }, [showMuscles, sessionId, loggedSets]);
 
   useEffect(() => {
     document.body.classList.toggle("logging", Boolean(session && !session.completedAt));
@@ -553,6 +569,36 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
           </button>
         </div>
       )}
+      {!finished && (
+        <div className="mode-toggle" role="group" aria-label="How your back feels">
+          {(["ok", "tight", "hurting"] as const).map((feel) => (
+            <button
+              key={feel}
+              type="button"
+              className={(session.backFeel ?? (session.backHurting ? "hurting" : "ok")) === feel ? "on" : ""}
+              onClick={() => {
+                void api<SessionDTO>(`/api/sessions/${session.id}/back`, { method: "POST", body: JSON.stringify({ feel }) })
+                  .then((next) => remember(next, workingId ? `stay:${workingId}` : null))
+                  .catch((err) => setError(messageOf(err)));
+              }}
+            >
+              {feel === "ok" ? "Usual" : feel === "tight" ? "Tight" : "Hurting"}
+            </button>
+          ))}
+        </div>
+      )}
+      {!finished && (session.backFeel === "tight" || session.backFeel === "hurting" || session.backHurting) && (
+        <p className="quiet feel-note">
+          {session.backFeel === "tight" && !session.backHurting
+            ? "One less set on the heavier lifts, and the gentler swap where it matters. No extra weight today."
+            : "The gentler version of this session. No extra weight today."}
+        </p>
+      )}
+      {!finished && (
+        <button type="button" className="linkish muscle-open" onClick={() => setShowMuscles(true)}>
+          Muscles
+        </button>
+      )}
       <div className="session-title">
         <div>
           <p className="quiet">{finished ? "Finished" : "In progress"}</p>
@@ -565,6 +611,30 @@ export function SessionScreen({ sessionId }: { sessionId: string }) {
       </div>
       {session.rampNote && <p className="ramp">{session.rampNote}</p>}
       <Banner text={error} />
+      {showMuscles && (
+        <div className="muscle-sheet" role="dialog" aria-label="This week's muscles">
+          <div className="muscle-card">
+            <div className="split-head">
+              <h2>This week</h2>
+              <button type="button" className="linkish" onClick={() => setShowMuscles(false)}>
+                Close
+              </button>
+            </div>
+            <p className="quiet">Sets so far, including this workout.</p>
+            {(muscles?.groups ?? []).map((group) => (
+              <div key={group.muscle} className="muscle-row">
+                <div>
+                  <strong>{group.label}</strong>
+                  {group.sessionSets ? <div className="quiet">{group.sessionSets} in this workout</div> : null}
+                </div>
+                <span className="quiet">
+                  {group.sets} of {group.minSets}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {finished && session.glucose && (
         <section className="card">

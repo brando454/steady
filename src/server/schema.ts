@@ -175,12 +175,29 @@ ALTER TABLE exercises ADD COLUMN IF NOT EXISTS primary_muscles text[] NOT NULL D
 ALTER TABLE exercises ADD COLUMN IF NOT EXISTS secondary_muscles text[] NOT NULL DEFAULT '{}';
 ALTER TABLE exercises ADD COLUMN IF NOT EXISTS gentle_exercise_id text;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS back_hurting boolean NOT NULL DEFAULT false;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS back_feel text NOT NULL DEFAULT 'ok';
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS quick boolean NOT NULL DEFAULT false;
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS spine_load boolean NOT NULL DEFAULT false;
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS back_friendly boolean NOT NULL DEFAULT true;
+ALTER TABLE session_exercises ADD COLUMN IF NOT EXISTS feel_base jsonb;
 
 CREATE TABLE IF NOT EXISTS muscle_targets (
   muscle text PRIMARY KEY,
   min_sets numeric NOT NULL,
   max_sets numeric NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS catchup_offers (
+  id uuid PRIMARY KEY,
+  week_start date NOT NULL,
+  day_id text NOT NULL,
+  muscle text NOT NULL,
+  exercise_id text NOT NULL,
+  sets integer NOT NULL,
+  status text NOT NULL DEFAULT 'open',
+  applied boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (week_start, muscle)
 );
 
 CREATE TABLE IF NOT EXISTS exercise_swaps (

@@ -62,8 +62,8 @@ final class APIClient {
     let body: Body = try await send("GET", path)
     return body.suggestions
   }
-  func setBack(_ id: String, hurting: Bool) async throws -> WorkoutSession {
-    try await send("POST", "/api/sessions/\(enc(id))/back", body: ["hurting": AnyEncodable(hurting)])
+  func setBack(_ id: String, feel: String) async throws -> WorkoutSession {
+    try await send("POST", "/api/sessions/\(enc(id))/back", body: ["feel": AnyEncodable(feel)])
   }
   func acceptHint(_ id: String, body: [String: AnyEncodable]) async throws -> WorkoutSession {
     try await send("POST", "/api/sessions/\(enc(id))/hint", body: body)
@@ -71,7 +71,19 @@ final class APIClient {
   func logAllSets(_ sessionExerciseId: String) async throws -> WorkoutSession {
     try await send("POST", "/api/session-exercises/\(enc(sessionExerciseId))/log-all")
   }
-  func coverage() async throws -> Coverage { try await send("GET", "/api/coverage") }
+  func coverage(sessionId: String? = nil) async throws -> Coverage {
+    var path = "/api/coverage"
+    if let sessionId, !sessionId.isEmpty { path += "?sessionId=\(enc(sessionId))" }
+    return try await send("GET", path)
+  }
+  func acceptCatchup(_ id: String) async throws -> WorkoutSession? {
+    struct Body: Decodable { var session: WorkoutSession? }
+    let body: Body = try await send("POST", "/api/catchups/\(enc(id))/accept", body: [:])
+    return body.session
+  }
+  func dismissCatchup(_ id: String) async throws {
+    let _: OkResponse = try await send("POST", "/api/catchups/\(enc(id))/dismiss", body: [:])
+  }
   func startQuick(place: String, backHurting: Bool) async throws -> WorkoutSession {
     try await send("POST", "/api/quick", body: ["place": AnyEncodable(place), "backHurting": AnyEncodable(backHurting)])
   }
