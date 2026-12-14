@@ -42,7 +42,14 @@ export async function installBackSafePlan(client: Db): Promise<void> {
     await client.query(
       `INSERT INTO program_days (id, name, summary, sort_order, archived)
        VALUES ($1,$2,$3,$4,false)
-       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, summary = EXCLUDED.summary, archived = false`,
+       ON CONFLICT (id) DO UPDATE SET
+         name = CASE
+           WHEN program_days.id = 'bs2' AND program_days.name = 'Tuesday · Pull and shoulders' THEN EXCLUDED.name
+           WHEN program_days.id = 'bs2' THEN program_days.name
+           ELSE EXCLUDED.name
+         END,
+         summary = EXCLUDED.summary,
+         archived = false`,
       [day.id, day.name, day.summary, index],
     );
     const existing = await client.query("SELECT COUNT(*)::int AS n FROM program_exercises WHERE day_id = $1", [day.id]);
