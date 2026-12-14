@@ -139,7 +139,7 @@ export const BACK_SAFE_DAYS: PlanDaySeed[] = [
   },
   {
     id: "bs2",
-    name: "Tuesday · Pull and shoulders",
+    name: "Wednesday · Pull and shoulders",
     summary: "Pull, shoulders, and hamstrings, about 45 min.",
     slots: [
       lift({

@@ -6,6 +6,11 @@ import { progressionHint } from "../src/shared/progression";
 
 test("the back-safe week is four sessions and leaves the old days to archive", () => {
   assert.deepEqual(BACK_SAFE_DAYS.map((day) => day.id), ["bs1", "bs2", "bs3", "bs4"]);
+  assert.deepEqual(
+    BACK_SAFE_DAYS.map((day) => day.name),
+    ["Monday · Legs and chest", "Wednesday · Pull and shoulders", "Thursday · Single leg and arms", "Friday · Glutes and back"],
+  );
+  assert.equal(BACK_SAFE_DAYS[1].slots[0].id, "lat-pulldown");
   assert.deepEqual(OLD_PROGRAM_DAY_IDS, ["a", "b", "c", "d", "e"]);
   const monday = BACK_SAFE_DAYS[0].slots.map((slot) => slot.name);
   assert.ok(monday.includes("Leg press"));
