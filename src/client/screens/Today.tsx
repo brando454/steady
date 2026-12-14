@@ -139,7 +139,7 @@ export function TodayScreen() {
         </section>
       ) : (
         <section className="card">
-          <h2>All five days are done.</h2>
+          <h2>This week's workouts are done.</h2>
           <button type="button" className="secondary" onClick={() => go("/workout")}>
             This week
           </button>

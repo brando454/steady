@@ -26,15 +26,18 @@ export function SwapScreen({ sessionId, sxId }: { sessionId: string; sxId: strin
     };
   }, [sessionId]);
 
+  const exercise = session?.exercises.find((item) => item.id === sxId);
+
   useEffect(() => {
     const query = custom.trim();
-    if (query.length < 2) {
+    if (query.length === 1) {
       setSuggestions([]);
       return;
     }
     let stop = false;
     const timer = window.setTimeout(() => {
-      api<{ suggestions: { id: string; name: string; logged: boolean }[] }>(`/api/exercises/suggest?q=${encodeURIComponent(query)}`)
+      const from = exercise?.exerciseId ? `&exerciseId=${encodeURIComponent(exercise.exerciseId)}` : "";
+      api<{ suggestions: { id: string; name: string; logged: boolean; swapped?: boolean }[] }>(`/api/exercises/suggest?q=${encodeURIComponent(query)}${from}`)
         .then((data) => {
           if (!stop) setSuggestions(data.suggestions);
         })
@@ -46,9 +49,7 @@ export function SwapScreen({ sessionId, sxId }: { sessionId: string; sxId: strin
       stop = true;
       window.clearTimeout(timer);
     };
-  }, [custom]);
-
-  const exercise = session?.exercises.find((item) => item.id === sxId);
+  }, [custom, exercise?.exerciseId]);
 
   async function apply(nextScope: "today" | "default") {
     if (!exercise) return;
@@ -96,7 +97,7 @@ export function SwapScreen({ sessionId, sxId }: { sessionId: string; sxId: strin
               </button>
             ))}
             <input value={custom} onChange={(event) => setCustom(event.target.value)} placeholder="Or type any exercise" />
-            {custom.trim().length >= 2 && suggestions.length > 0 && (
+            {suggestions.length > 0 && (
               <div className="suggest-list">
                 {suggestions.map((item) => (
                   <button

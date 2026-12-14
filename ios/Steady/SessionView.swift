@@ -88,6 +88,12 @@ struct SessionView: View {
       Text(session.place == "home" ? "KB, 12s, and bands" : "As programmed")
         .font(.system(size: 13))
         .foregroundStyle(Theme.muted)
+      Toggle("Back hurting today", isOn: Binding(
+        get: { session.backHurting == true },
+        set: { model.setBack(session.id, $0) }
+      ))
+      .font(.system(size: 14))
+      .tint(Theme.accent)
     }
     if let note = session.rampNote, !note.isEmpty {
       Text(note).font(.system(size: 13)).foregroundStyle(Theme.warn)
@@ -307,6 +313,9 @@ struct SessionView: View {
           Text(exercise.isCardio ? exercise.repsLabel : "Last time: \(exercise.lastTime). PR \(exercise.prLine)")
             .font(.system(size: 13))
             .foregroundStyle(Theme.muted)
+          if let hint = exercise.hint, session.completedAt == nil {
+            ExerciseHintRow(sessionId: session.id, exerciseId: exercise.id, hint: hint)
+          }
         }
         Spacer()
         if session.completedAt == nil {
@@ -330,6 +339,11 @@ struct SessionView: View {
       }
       ForEach(exercise.sets) { set in
         setRow(session, exercise, set)
+      }
+      if session.quick == true && session.completedAt == nil {
+        Button("Log all sets") { model.logAllSets(exercise.id) }
+          .font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(Theme.accent)
       }
       if session.completedAt == nil {
         HStack {
@@ -563,6 +577,45 @@ struct SessionView: View {
   }
 }
 
+private struct ExerciseHintRow: View {
+  @EnvironmentObject private var model: AppModel
+  var sessionId: String
+  var exerciseId: String
+  var hint: ExerciseHint
+  @State private var showWhy = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        Text(hint.label)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(hint.kind == "hold" ? Theme.muted : Theme.accent)
+        Button(showWhy ? "Hide why" : "Why?") { showWhy.toggle() }
+          .font(.system(size: 12))
+          .foregroundStyle(Theme.muted)
+      }
+      if showWhy {
+        Text(hint.reason).font(.system(size: 13)).foregroundStyle(Theme.muted)
+      }
+      if hint.kind == "add_weight" || hint.kind == "bump", let weight = hint.weightLb {
+        Button("Use \(Format.qty(weight)) lb") {
+          model.acceptHint(sessionId: sessionId, exerciseId: exerciseId, kind: "weight", weightLb: weight, swapId: nil)
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(Theme.accent)
+      }
+      if hint.kind == "swap", let swapId = hint.swapExerciseId {
+        Button("Swap to \(hint.swapName ?? "this")") {
+          model.acceptHint(sessionId: sessionId, exerciseId: exerciseId, kind: "swap", weightLb: nil, swapId: swapId)
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(Theme.accent)
+      }
+    }
+    .padding(.top, 4)
+  }
+}
+
 private enum SetField: Hashable {
   case weight(String)
   case reps(String)
@@ -612,6 +665,7 @@ struct SwapSheet: View {
   @State private var custom = ""
   @State private var scope = "today"
   @State private var suggestions: [NamedSwap] = []
+  @State private var loadedSuggestions = false
 
   var body: some View {
     NavigationStack {
@@ -638,19 +692,27 @@ struct SwapSheet: View {
           .buttonStyle(.plain)
           .foregroundStyle(Theme.text)
         }
+        Text(suggestions.isEmpty ? "Type a lift" : "Recent and logged")
+          .font(.system(size: 13))
+          .foregroundStyle(Theme.muted)
         TextField("Or type another lift", text: $custom)
           .padding(12)
           .background(Theme.fill)
           .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
           .onChange(of: custom) { _, value in
             let query = value.trimmingCharacters(in: .whitespaces)
-            guard query.count >= 2 else {
+            guard query.count != 1 else {
               suggestions = []
               return
             }
             Task {
-              suggestions = (try? await model.api.suggestExercises(query)) ?? []
+              suggestions = (try? await model.api.suggestExercises(query, exerciseId: exercise.exerciseId)) ?? []
             }
+          }
+          .task {
+            if loadedSuggestions { return }
+            loadedSuggestions = true
+            suggestions = (try? await model.api.suggestExercises("", exerciseId: exercise.exerciseId)) ?? []
           }
         ForEach(suggestions) { item in
           Button {

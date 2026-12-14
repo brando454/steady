@@ -6,6 +6,7 @@ struct TodayView: View {
       @State private var showSettings = false
       @State private var showNote = false
       @State private var noteDraft = ""
+      @State private var showQuick = false
 
   var body: some View {
     ScreenStack {
@@ -65,10 +66,36 @@ struct TodayView: View {
           }
         } else {
           Card {
-            Text("All five days are done.").font(.system(size: 15, weight: .semibold))
+            Text("This week's workouts are done.").font(.system(size: 15, weight: .semibold))
             QuietButton(title: "This week") { model.tab = .workout }
           }
         }
+        if let behind = model.coverage?.groups.filter(\.behind).prefix(3), !behind.isEmpty {
+          Button { model.tab = .weight } label: {
+            Card {
+              Text("COVERAGE")
+                .font(.system(size: 12, weight: .semibold))
+                .tracking(0.8)
+                .foregroundStyle(Theme.muted)
+              ForEach(Array(behind)) { group in
+                Text("\(group.label): \(Format.qty(group.sets)) of \(Format.qty(group.minSets)) sets")
+                  .font(.system(size: 15))
+                  .foregroundStyle(Theme.text)
+              }
+              Text("Details on Progress")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.muted)
+            }
+          }
+          .buttonStyle(.plain)
+        }
+        Button { showQuick = true } label: {
+          Text("Quick workout")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Theme.accent)
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.plain)
         Button {
           model.tab = .move
         } label: {
@@ -129,11 +156,48 @@ struct TodayView: View {
       }
       .presentationDetents([.medium])
     }
+    .sheet(isPresented: $showQuick) {
+      QuickStartSheet { place, hurting in
+        showQuick = false
+        model.startQuick(place: place, backHurting: hurting)
+      }
+    }
   }
 
   private func startLabel(_ suggestion: TodaySuggestion) -> String {
     if suggestion.status == "in_progress" { return "Resume workout" }
     return "Start workout"
+  }
+}
+
+private struct QuickStartSheet: View {
+  var start: (String, Bool) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var hurting = false
+  @State private var place = "gym"
+
+  var body: some View {
+    NavigationStack {
+      ScreenStack {
+        Text("Quick workout")
+          .font(.system(size: 22, weight: .semibold))
+        Text(hurting ? "About 15 min. Gentlest options." : "About 18 min from the groups furthest behind.")
+          .font(.system(size: 15))
+          .foregroundStyle(Theme.muted)
+        Picker("Where", selection: $place) {
+          Text("Gym").tag("gym")
+          Text("Home").tag("home")
+        }
+        .pickerStyle(.segmented)
+        Toggle("Back hurting today", isOn: $hurting)
+          .font(.system(size: 15))
+        PrimaryButton(title: "Start") { start(place, hurting) }
+      }
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+      }
+    }
+    .presentationDetents([.medium])
   }
 }
 

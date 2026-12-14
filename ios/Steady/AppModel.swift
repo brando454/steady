@@ -44,6 +44,7 @@ final class AppModel: ObservableObject {
   @Published var tab: AppTab = .today
   @Published var civilToday = Boise.civil()
   @Published var today: Today?
+  @Published var coverage: Coverage?
   @Published var week: WeekPlan?
   @Published var program: Program?
   @Published var session: WorkoutSession?
@@ -220,6 +221,7 @@ final class AppModel: ObservableObject {
       today = next
       CacheStore.save(next, name: "today-\(next.date).json")
       publishWidget(next)
+      coverage = try? await api.coverage()
       banner = nil
     } catch APIError.offline {
       online = false
@@ -261,6 +263,26 @@ final class AppModel: ObservableObject {
 
   func startDay(_ dayId: String, place: String = "gym") {
     enqueue { await self.startDayNow(dayId, place: place) }
+  }
+
+  func setBack(_ id: String, _ hurting: Bool) {
+    if var current = session, current.id == id {
+      current.backHurting = hurting
+      session = current
+    }
+    enqueue { await self.setBackNow(id, hurting) }
+  }
+
+  func acceptHint(sessionId: String, exerciseId: String, kind: String, weightLb: Double?, swapId: String?) {
+    enqueue { await self.acceptHintNow(sessionId: sessionId, exerciseId: exerciseId, kind: kind, weightLb: weightLb, swapId: swapId) }
+  }
+
+  func logAllSets(_ sessionExerciseId: String) {
+    enqueue { await self.logAllNow(sessionExerciseId) }
+  }
+
+  func startQuick(place: String, backHurting: Bool) {
+    enqueue { await self.startQuickNow(place: place, backHurting: backHurting) }
   }
 
   func setPlace(_ id: String, _ place: String) {
@@ -525,6 +547,47 @@ final class AppModel: ObservableObject {
   func clearSamples() { enqueue { await self.clearSamplesNow() } }
 
   func remember(key: String, anchor: String) { scrollAnchor[key] = anchor }
+
+  private func setBackNow(_ id: String, _ hurting: Bool) async {
+    guard !id.hasPrefix("local-") else { return }
+    do {
+      adopt(try await api.setBack(id, hurting: hurting), keepDrafts: true)
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  private func acceptHintNow(sessionId: String, exerciseId: String, kind: String, weightLb: Double?, swapId: String?) async {
+    var body: [String: AnyEncodable] = ["sessionExerciseId": AnyEncodable(exerciseId), "kind": AnyEncodable(kind)]
+    if let weightLb { body["weightLb"] = AnyEncodable(weightLb) }
+    if let swapId { body["exerciseId"] = AnyEncodable(swapId) }
+    do {
+      adopt(try await api.acceptHint(sessionId, body: body), keepDrafts: true)
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  private func logAllNow(_ sessionExerciseId: String) async {
+    guard let session, !session.isLocal else { return }
+    do {
+      adopt(try await api.logAllSets(sessionExerciseId), keepDrafts: true)
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
+
+  private func startQuickNow(place: String, backHurting: Bool) async {
+    do {
+      let next = try await api.startQuick(place: place, backHurting: backHurting)
+      adopt(next, keepDrafts: false)
+      tab = .workout
+      workoutPath = NavigationPath()
+      workoutPath.append(WorkoutRoute.session(next.id))
+    } catch {
+      banner = error.localizedDescription
+    }
+  }
 
   private func setPlaceNow(_ id: String, _ place: String) async {
     guard !id.hasPrefix("local-") else { return }
