@@ -1,4 +1,5 @@
 import type { Macros, Ramp } from "./logic";
+import type { ProgressionHint } from "./progression";
 import type { DayGlucose, MealGlucose } from "./mealGlucose";
 import type { WorkoutGlucose } from "./workoutGlucose";
 
@@ -68,6 +69,7 @@ export type SessionExerciseDTO = {
   skipped: boolean;
   swaps: { id: string; name: string }[];
   sets: SetDTO[];
+  hint?: ProgressionHint | null;
 };
 
 export type SessionDTO = {
@@ -83,7 +85,11 @@ export type SessionDTO = {
   glucose: WorkoutGlucose | null;
   /** gym or home. Older sessions are gym. */
   place?: "gym" | "home";
+  backHurting?: boolean;
+  quick?: boolean;
 };
+
+export type { ProgressionHint };
 
 export type DayDTO = {
   id: string;

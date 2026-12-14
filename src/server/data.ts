@@ -29,6 +29,9 @@ import {
   type Ramp,
 } from "../shared/logic";
 import { nearDuplicate, normalizeName, rankNames } from "../shared/match";
+import { progressionHint, type ProgressionHint } from "../shared/progression";
+import { coverageFromSets, DEFAULT_MUSCLE_TARGETS, isMuscleId, type CoverageGroup, type MuscleTarget } from "../shared/muscles";
+import { QUICK_MENU } from "../shared/backplan";
 import { homeExerciseId } from "../shared/home";
 import {
   addDays,
@@ -328,7 +331,7 @@ export async function getWeek(): Promise<WeekDTO> {
   const weekStart = weekStartCivil(today);
   const weekEnd = addDays(weekStart, 6);
   const settings = await getSettings();
-  const days = await rows<DayRow>(pool, "SELECT id, name, summary, sort_order FROM program_days ORDER BY sort_order");
+  const days = await rows<DayRow>(pool, "SELECT id, name, summary, sort_order FROM program_days WHERE archived = false ORDER BY sort_order");
   const slots = await rows<SlotRow>(
     pool,
     `${SLOT_SQL} ORDER BY pe.sort_order`,
@@ -379,7 +382,7 @@ export async function getWeek(): Promise<WeekDTO> {
 }
 
 export async function getProgram(): Promise<ProgramDTO> {
-  const days = await rows<DayRow>(pool, "SELECT id, name, summary, sort_order FROM program_days ORDER BY sort_order");
+  const days = await rows<DayRow>(pool, "SELECT id, name, summary, sort_order FROM program_days WHERE archived = false ORDER BY sort_order");
   const slots = await rows<SlotRow>(
     pool,
     `${SLOT_SQL} ORDER BY pe.day_id, pe.sort_order`,
@@ -473,7 +476,7 @@ export type NextWorkoutTarget = {
 /** Targets for the next planned day, using the same prefill a new session would write. */
 export async function nextWorkoutTargets(asOf: string): Promise<NextWorkoutTarget | null> {
   const weekStart = weekStartCivil(asOf);
-  const days = await rows<DayRow>(pool, "SELECT id, name, summary, sort_order FROM program_days ORDER BY sort_order");
+  const days = await rows<DayRow>(pool, "SELECT id, name, summary, sort_order FROM program_days WHERE archived = false ORDER BY sort_order");
   if (!days.length) return null;
   const sessions = await rows<{ id: string; day_id: string; week_start: string | Date; completed_at: Date | null }>(
     pool,
@@ -786,6 +789,68 @@ function swapsFor(exerciseId: string, patternKey: string, explicit: Map<string, 
   return chosen.slice(0, 4);
 }
 
+async function progressionForSession(
+  sessionId: string,
+  exercises: { id: string; exercise_id: string; program_exercise_id: number | null; rep_count: number; is_cardio: boolean }[],
+  backHurting: boolean,
+): Promise<Map<string, ProgressionHint>> {
+  const hints = new Map<string, ProgressionHint>();
+  const lifting = exercises.filter((exercise) => !exercise.is_cardio);
+  if (!lifting.length) return hints;
+  const ids = [...new Set(lifting.map((exercise) => exercise.exercise_id))];
+  const programIds = lifting.map((exercise) => exercise.program_exercise_id).filter((id): id is number => id != null);
+  const ranges = programIds.length
+    ? await rows<{ id: number; rep_top: number | null; rep_count: number }>(
+        pool,
+        "SELECT id, rep_top, rep_count FROM program_exercises WHERE id = ANY($1::int[])",
+        [programIds],
+      )
+    : [];
+  const rangeById = new Map(ranges.map((row) => [row.id, row.rep_top ?? row.rep_count]));
+  const gentle = await rows<{ id: string; gentle_exercise_id: string | null; gentle_name: string | null }>(
+    pool,
+    `SELECT e.id, e.gentle_exercise_id, g.name AS gentle_name
+     FROM exercises e
+     LEFT JOIN exercises g ON g.id = e.gentle_exercise_id
+     WHERE e.id = ANY($1::text[])`,
+    [ids],
+  );
+  const gentleById = new Map(gentle.map((row) => [row.id, row]));
+  const logged = await rows<{ exercise_id: string; session_id: string; weight_lb: number | null; reps: number | null; started_at: Date }>(
+    pool,
+    `SELECT s.exercise_id, sx.session_id, s.weight_lb, s.reps, sess.started_at
+     FROM sets s
+     JOIN session_exercises sx ON sx.id = s.session_exercise_id
+     JOIN sessions sess ON sess.id = sx.session_id
+     WHERE s.logged_at IS NOT NULL AND sess.deleted_at IS NULL AND sess.id <> $2
+       AND s.exercise_id = ANY($1::text[])
+     ORDER BY sess.started_at DESC`,
+    [ids, sessionId],
+  );
+  const byExercise = new Map<string, Map<string, { at: number; weightLb: number | null; reps: number[] }>>();
+  for (const row of logged) {
+    const sessions = byExercise.get(row.exercise_id) ?? new Map();
+    const bucket = sessions.get(row.session_id) ?? { at: row.started_at.getTime(), weightLb: num(row.weight_lb), reps: [] };
+    if (row.reps != null) bucket.reps.push(Number(row.reps));
+    if (bucket.weightLb == null) bucket.weightLb = num(row.weight_lb);
+    sessions.set(row.session_id, bucket);
+    byExercise.set(row.exercise_id, sessions);
+  }
+  for (const exercise of lifting) {
+    const sessions = [...(byExercise.get(exercise.exercise_id)?.values() ?? [])].sort((a, b) => b.at - a.at).slice(0, 4);
+    const gentleRow = gentleById.get(exercise.exercise_id);
+    const hint = progressionHint({
+      backHurting,
+      repTop: (exercise.program_exercise_id != null ? rangeById.get(exercise.program_exercise_id) : null) ?? exercise.rep_count,
+      sessions: sessions.map((session) => ({ weightLb: session.weightLb, reps: session.reps })),
+      swapExerciseId: gentleRow?.gentle_exercise_id ?? null,
+      swapName: gentleRow?.gentle_name ?? null,
+    });
+    if (hint) hints.set(exercise.id, hint);
+  }
+  return hints;
+}
+
 export async function getSession(id: string): Promise<SessionDTO | null> {
   const sessions = await rows<{
     id: string;
@@ -796,7 +861,9 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
     week_start: string;
     glucose_summary: unknown;
     place: string | null;
-  }>(pool, "SELECT id, day_id, name, started_at, completed_at, week_start, glucose_summary, place FROM sessions WHERE id = $1 AND deleted_at IS NULL", [id]);
+    back_hurting: boolean | null;
+    quick: boolean | null;
+  }>(pool, "SELECT id, day_id, name, started_at, completed_at, week_start, glucose_summary, place, back_hurting, quick FROM sessions WHERE id = $1 AND deleted_at IS NULL", [id]);
   const session = sessions[0];
   if (!session) return null;
   const exercises = await rows<SxRow>(
@@ -849,6 +916,7 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
     explicit.set(row.exercise_id, list);
   }
   const settings = await getSettings();
+  const hints = session.completed_at ? new Map<string, ProgressionHint>() : await progressionForSession(id, exercises, Boolean(session.back_hurting));
   const dtoExercises: SessionExerciseDTO[] = exercises.map((exercise) => {
     const copy = historyCopy(history, exercise.exercise_id, exercise.measure, exercise.per_side, id);
     const sets: SetDTO[] = setRows
@@ -891,6 +959,7 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
       skipped: Boolean(exercise.skipped),
       swaps: exercise.is_cardio ? [] : swapsFor(exercise.exercise_id, exercise.pattern_key, explicit, catalog),
       sets,
+      hint: hints.get(exercise.id) ?? null,
     };
   });
   return {
@@ -903,6 +972,8 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
     rampNote: rampForDate(settings.ramp, civilDate(session.started_at))?.note ?? null,
     exercises: dtoExercises,
     place: session.place === "home" ? "home" : "gym",
+    backHurting: Boolean(session.back_hurting),
+    quick: Boolean(session.quick),
     glucose: await glucoseForSession({
       id: session.id,
       startedAt: session.started_at,
@@ -1606,22 +1677,267 @@ export async function swapExercise(sessionId: string, body: Record<string, unkno
   return requireSession(sessionId);
 }
 
-export async function suggestExercises(query: unknown): Promise<{ suggestions: { id: string; name: string; logged: boolean }[] }> {
+export async function suggestExercises(query: unknown, fromExerciseId?: unknown): Promise<{ suggestions: { id: string; name: string; logged: boolean; swapped: boolean }[] }> {
   const text = typeof query === "string" ? query.trim() : "";
-  if (text.length < 1) return { suggestions: [] };
+  const fromId = typeof fromExerciseId === "string" ? fromExerciseId : "";
   const catalog = await rows<{ id: string; name: string; is_cardio: boolean }>(pool, "SELECT id, name, is_cardio FROM exercises ORDER BY name");
-  const logged = await rows<{ exercise_id: string }>(
+  const lifting = catalog.filter((item) => !item.is_cardio);
+  const logged = await rows<{ exercise_id: string; at: Date }>(
     pool,
-    `SELECT DISTINCT s.exercise_id
+    `SELECT s.exercise_id, MAX(s.logged_at) AS at
      FROM sets s
      JOIN session_exercises sx ON sx.id = s.session_exercise_id
      JOIN sessions sess ON sess.id = sx.session_id
-     WHERE s.logged_at IS NOT NULL AND sess.deleted_at IS NULL`,
+     WHERE s.logged_at IS NOT NULL AND sess.deleted_at IS NULL
+     GROUP BY s.exercise_id
+     ORDER BY at DESC`,
   );
   const loggedIds = new Set(logged.map((row) => row.exercise_id));
-  const ranked = rankNames(text, catalog.filter((item) => !item.is_cardio)).slice(0, 8);
-  ranked.sort((a, b) => b.score - a.score || Number(loggedIds.has(b.id)) - Number(loggedIds.has(a.id)) || a.name.localeCompare(b.name));
-  return { suggestions: ranked.map((item) => ({ id: item.id, name: item.name, logged: loggedIds.has(item.id) })) };
+  const prior = fromId
+    ? await rows<{ id: string }>(
+        pool,
+        `SELECT to_exercise_id AS id, COUNT(*)::int AS n, MAX(created_at) AS at
+         FROM exercise_swaps
+         WHERE from_exercise_id = $1
+         GROUP BY to_exercise_id
+         ORDER BY n DESC, at DESC`,
+        [fromId],
+      )
+    : [];
+  const swapped = new Set(prior.map((row) => row.id));
+  const byId = new Map(lifting.map((item) => [item.id, item]));
+  const pack = (id: string) => {
+    const item = byId.get(id);
+    if (!item || id === fromId) return null;
+    return { id: item.id, name: item.name, logged: loggedIds.has(item.id), swapped: swapped.has(item.id) };
+  };
+  if (text.length < 1) {
+    const suggestions = [];
+    const seen = new Set<string>();
+    const ordered = [...prior.map((row) => row.id), ...logged.map((row) => row.exercise_id)];
+    for (const id of ordered) {
+      if (seen.has(id)) continue;
+      const item = pack(id);
+      if (!item) continue;
+      seen.add(id);
+      suggestions.push(item);
+      if (suggestions.length >= 8) break;
+    }
+    return { suggestions };
+  }
+  const ranked = rankNames(text, lifting);
+  ranked.sort((a, b) => Number(swapped.has(b.id)) - Number(swapped.has(a.id)) || Number(loggedIds.has(b.id)) - Number(loggedIds.has(a.id)) || b.score - a.score || a.name.localeCompare(b.name));
+  return {
+    suggestions: ranked.slice(0, 8).map((item) => ({ id: item.id, name: item.name, logged: loggedIds.has(item.id), swapped: swapped.has(item.id) })),
+  };
+}
+
+export async function setBackHurting(sessionId: string, hurting: boolean): Promise<SessionDTO> {
+  const found = await rows<{ id: string }>(pool, "UPDATE sessions SET back_hurting = $1 WHERE id = $2 AND deleted_at IS NULL RETURNING id", [hurting, sessionId]);
+  if (!found[0]) throw new HttpError(404, "Workout not found");
+  return requireSession(sessionId);
+}
+
+export async function acceptHint(sessionId: string, body: Record<string, unknown>): Promise<SessionDTO> {
+  const sxId = cleanText(body.sessionExerciseId, "Exercise", 80);
+  const kind = body.kind === "swap" ? "swap" : body.kind === "weight" ? "weight" : null;
+  if (!kind) throw new HttpError(400, "Choose a hint");
+  if (kind === "weight") {
+    const weight = readNumber(body.weightLb, "Weight", 2000);
+    await pool.query(
+      `UPDATE sets SET weight_lb = $1
+       WHERE session_exercise_id = $2 AND logged_at IS NULL
+         AND session_exercise_id IN (SELECT id FROM session_exercises WHERE session_id = $3)`,
+      [weight, sxId, sessionId],
+    );
+    return requireSession(sessionId);
+  }
+  return swapExercise(sessionId, {
+    sessionExerciseId: sxId,
+    exerciseId: body.exerciseId,
+    scope: "today",
+  });
+}
+
+export async function logExerciseSets(sessionExerciseId: string): Promise<SessionDTO> {
+  const sessionId = await tx(async (client) => {
+    const found = await rows<{ session_id: string; exercise_id: string; is_cardio: boolean; completed_at: Date | null }>(
+      client,
+      `SELECT sx.session_id, sx.exercise_id, sx.is_cardio, sess.completed_at
+       FROM session_exercises sx JOIN sessions sess ON sess.id = sx.session_id
+       WHERE sx.id = $1 AND sess.deleted_at IS NULL`,
+      [sessionExerciseId],
+    );
+    const exercise = found[0];
+    if (!exercise) throw new HttpError(404, "Exercise not found");
+    if (exercise.completed_at) throw new HttpError(400, "This workout is already finished");
+    const open = await rows<{ id: string; weight_lb: number | null; reps: number | null; duration_sec: number | null }>(
+      client,
+      "SELECT id, weight_lb, reps, duration_sec FROM sets WHERE session_exercise_id = $1 AND logged_at IS NULL AND skipped = false ORDER BY set_index",
+      [sessionExerciseId],
+    );
+    if (!open.length) throw new HttpError(400, "Those sets are already logged");
+    for (const set of open) {
+      if (exercise.is_cardio) {
+        const seconds = set.duration_sec && set.duration_sec > 0 ? set.duration_sec : 60;
+        await client.query(
+          "UPDATE sets SET duration_sec = $1, logged_at = now(), place = (SELECT place FROM sessions WHERE id = $2) WHERE id = $3",
+          [seconds, exercise.session_id, set.id],
+        );
+      } else {
+        if (set.weight_lb == null || set.reps == null || Number(set.reps) <= 0) throw new HttpError(400, "Enter the weight and reps");
+        await client.query(
+          "UPDATE sets SET logged_at = now(), place = (SELECT place FROM sessions WHERE id = $2) WHERE id = $1",
+          [set.id, exercise.session_id],
+        );
+      }
+    }
+    if (!exercise.is_cardio) await recomputePrs(client, exercise.exercise_id);
+    return exercise.session_id;
+  });
+  return requireSession(sessionId);
+}
+
+export async function getCoverage(asOf?: string): Promise<{ weekStart: string; groups: CoverageGroup[] }> {
+  const date = asOf && asOf.length ? readDate(asOf) : civilDate(new Date());
+  const weekStart = weekStartCivil(date);
+  const weekEnd = addDays(weekStart, 6);
+  const targets = await rows<{ muscle: string; min_sets: number; max_sets: number }>(pool, "SELECT muscle, min_sets, max_sets FROM muscle_targets");
+  const usable: MuscleTarget[] = (targets.length ? targets : DEFAULT_MUSCLE_TARGETS.map((item) => ({ muscle: item.muscle, min_sets: item.minSets, max_sets: item.maxSets })))
+    .filter((item) => isMuscleId(item.muscle))
+    .map((item) => ({ muscle: item.muscle as MuscleTarget["muscle"], minSets: Number(item.min_sets ?? (item as { minSets?: number }).minSets), maxSets: Number(item.max_sets ?? (item as { maxSets?: number }).maxSets) }));
+  const logged = await rows<{ exercise_id: string; at: Date; primary_muscles: string[] | null; secondary_muscles: string[] | null }>(
+    pool,
+    `SELECT s.exercise_id, s.logged_at AS at, e.primary_muscles, e.secondary_muscles
+     FROM sets s
+     JOIN session_exercises sx ON sx.id = s.session_exercise_id
+     JOIN sessions sess ON sess.id = sx.session_id
+     JOIN exercises e ON e.id = s.exercise_id
+     WHERE s.logged_at IS NOT NULL AND sess.deleted_at IS NULL
+       AND (s.logged_at AT TIME ZONE 'America/Boise')::date BETWEEN $1::date AND $2::date`,
+    [weekStart, weekEnd],
+  );
+  return {
+    weekStart,
+    groups: coverageFromSets(
+      logged.map((row) => ({
+        exerciseId: row.exercise_id,
+        at: civilDate(row.at),
+        primary: row.primary_muscles ?? [],
+        secondary: row.secondary_muscles ?? [],
+      })),
+      usable,
+      date,
+    ).sort((a, b) => Number(b.behind) - Number(a.behind) || a.sets / a.minSets - b.sets / b.minSets),
+  };
+}
+
+export async function updateMuscleTags(exerciseId: string, primary: unknown, secondary: unknown): Promise<{ id: string; primary: string[]; secondary: string[] }> {
+  const main = Array.isArray(primary) ? primary.filter((item): item is string => typeof item === "string" && isMuscleId(item)) : [];
+  const help = Array.isArray(secondary) ? secondary.filter((item): item is string => typeof item === "string" && isMuscleId(item)) : [];
+  const found = await rows<{ id: string }>(
+    pool,
+    "UPDATE exercises SET primary_muscles = $2::text[], secondary_muscles = $3::text[] WHERE id = $1 RETURNING id",
+    [exerciseId, main, help],
+  );
+  if (!found[0]) throw new HttpError(404, "Exercise not found");
+  return { id: exerciseId, primary: main, secondary: help };
+}
+
+export async function updateMuscleTarget(muscle: string, minSets: number, maxSets: number): Promise<MuscleTarget> {
+  if (!isMuscleId(muscle)) throw new HttpError(400, "That muscle group isn't one Steady tracks");
+  if (minSets < 0 || maxSets < minSets || maxSets > 40) throw new HttpError(400, "Those targets look off");
+  await pool.query(
+    `INSERT INTO muscle_targets (muscle, min_sets, max_sets) VALUES ($1,$2,$3)
+     ON CONFLICT (muscle) DO UPDATE SET min_sets = EXCLUDED.min_sets, max_sets = EXCLUDED.max_sets`,
+    [muscle, minSets, maxSets],
+  );
+  return { muscle, minSets, maxSets };
+}
+
+export async function startQuickWorkout(body: Record<string, unknown>): Promise<SessionDTO> {
+  const place = body.place === "home" ? "home" : "gym";
+  const backHurting = body.backHurting === true;
+  const coverage = await getCoverage();
+  const behind = coverage.groups.filter((group) => group.behind);
+  const ordered = (behind.length ? behind : coverage.groups).map((group) => group.muscle);
+  const picked: { exerciseId: string; sets: number }[] = [];
+  for (const muscle of ordered) {
+    const menu = QUICK_MENU.find((item) => item.muscle === muscle);
+    if (!menu) continue;
+    const exerciseId = backHurting ? menu.gentleId : menu.exerciseId;
+    if (picked.some((item) => item.exerciseId === exerciseId)) continue;
+    picked.push({ exerciseId, sets: backHurting ? menu.gentleSets : menu.sets });
+    if (picked.length >= 4) break;
+  }
+  if (!picked.length) throw new HttpError(400, "No quick workout to build yet");
+  const id = await tx(async (client) => {
+    const sessionId = randomUUID();
+    const weekStart = weekStartCivil(civilDate(new Date()));
+    await client.query(
+      `INSERT INTO sessions (id, day_id, name, started_at, week_start, sample, place, back_hurting, quick)
+       VALUES ($1, NULL, $2, now(), $3, false, $4, $5, true)`,
+      [sessionId, backHurting ? "Gentle reset" : "Quick workout", weekStart, place, backHurting],
+    );
+    let order = 0;
+    for (const item of picked) {
+      const info = await rows<{ name: string; measure: string; is_cardio: boolean }>(client, "SELECT name, measure, is_cardio FROM exercises WHERE id = $1", [item.exerciseId]);
+      const exercise = info[0];
+      if (!exercise) continue;
+      const useHome = place === "home";
+      const home = useHome
+        ? await rows<{ home_exercise_id: string; name: string; home_sets: number | null; home_reps_label: string | null; home_rep_count: number | null; home_notes: string | null; home_measure: string | null; home_per_side: boolean | null }>(
+            client,
+            `SELECT pe.home_exercise_id, h.name, pe.home_sets, pe.home_reps_label, pe.home_rep_count, pe.home_notes, pe.home_measure, pe.home_per_side
+             FROM program_exercises pe JOIN exercises h ON h.id = pe.home_exercise_id
+             JOIN program_days d ON d.id = pe.day_id
+             WHERE pe.exercise_id = $1 AND d.archived = false AND pe.home_exercise_id IS NOT NULL
+             LIMIT 1`,
+            [item.exerciseId],
+          )
+        : [];
+      const chosenId = home[0]?.home_exercise_id ?? item.exerciseId;
+      const chosenName = home[0]?.name ?? exercise.name;
+      const sets = home[0]?.home_sets ?? item.sets;
+      const reps = home[0]?.home_rep_count ?? 10;
+      const repsLabel = home[0]?.home_reps_label ?? String(reps);
+      const sxId = randomUUID();
+      await client.query(
+        `INSERT INTO session_exercises (
+           id, session_id, exercise_id, name, sort_order, sets, reps_label, rep_count, measure, per_side, notes, is_cardio
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [
+          sxId,
+          sessionId,
+          chosenId,
+          chosenName,
+          order,
+          sets,
+          repsLabel,
+          reps,
+          home[0]?.home_measure ?? exercise.measure,
+          Boolean(home[0]?.home_per_side),
+          home[0]?.home_notes ?? null,
+          exercise.is_cardio,
+        ],
+      );
+      const last = await rows<{ weight_lb: number | null }>(
+        client,
+        "SELECT weight_lb FROM sets WHERE exercise_id = $1 AND logged_at IS NOT NULL ORDER BY logged_at DESC LIMIT 1",
+        [chosenId],
+      );
+      for (let index = 1; index <= sets; index += 1) {
+        await client.query(
+          `INSERT INTO sets (id, session_exercise_id, exercise_id, set_index, weight_lb, reps, is_pr)
+           VALUES ($1,$2,$3,$4,$5,$6,false)`,
+          [randomUUID(), sxId, chosenId, index, exercise.is_cardio ? null : num(last[0]?.weight_lb), exercise.is_cardio ? null : reps],
+        );
+      }
+      order += 1;
+    }
+    return sessionId;
+  });
+  return requireSession(id);
 }
 
 async function exerciseScope(client: Queryable, sessionId: string, sxId: string, pair: boolean) {

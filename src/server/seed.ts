@@ -53,7 +53,8 @@ export async function seedIfEmpty(): Promise<void> {
     for (const exercise of EXERCISES) {
       await client.query(
         `INSERT INTO exercises (id, name, pattern_key, pattern_label, muscles, is_cardio, measure)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT (id) DO NOTHING`,
         [
           exercise.id,
           exercise.name,

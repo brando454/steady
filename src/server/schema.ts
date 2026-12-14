@@ -4,6 +4,7 @@ import { pool, tx } from "./db";
 import { seedMobilityPlan } from "./mobility/pg";
 import { DEFAULT_FITNESS_GOALS } from "../shared/goals";
 import { HOME_ALTERNATES, homeExerciseId } from "../shared/home";
+import { installBackSafePlan } from "./backplan";
 import { migrateSupersets } from "./supersetMigrate";
 
 export const SCHEMA_SQL = `
@@ -168,6 +169,19 @@ ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_notes text;
 ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_measure text;
 ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_is_cardio boolean;
 ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS home_cardio_min integer;
+ALTER TABLE program_exercises ADD COLUMN IF NOT EXISTS rep_top integer;
+ALTER TABLE program_days ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false;
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS primary_muscles text[] NOT NULL DEFAULT '{}';
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS secondary_muscles text[] NOT NULL DEFAULT '{}';
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS gentle_exercise_id text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS back_hurting boolean NOT NULL DEFAULT false;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS quick boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS muscle_targets (
+  muscle text PRIMARY KEY,
+  min_sets numeric NOT NULL,
+  max_sets numeric NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS exercise_swaps (
   id uuid PRIMARY KEY,
@@ -336,6 +350,7 @@ export async function migrate(): Promise<void> {
     await seedMobilityPlan(client);
     await seedSteadyGoals(client);
     await seedHomeAlternates(client);
+    await installBackSafePlan(client);
   });
 }
 

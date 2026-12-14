@@ -44,6 +44,32 @@ struct SessionExercise: Codable, Identifiable, Hashable {
   var skipped: Bool? = nil
   var swaps: [NamedSwap]
   var sets: [WorkoutSet]
+  var hint: ExerciseHint? = nil
+}
+
+struct CoverageGroup: Codable, Hashable, Identifiable {
+  var muscle: String
+  var label: String
+  var sets: Double
+  var minSets: Double
+  var maxSets: Double
+  var behind: Bool
+  var daysSince: Int?
+  var id: String { muscle }
+}
+
+struct Coverage: Codable {
+  var weekStart: String
+  var groups: [CoverageGroup]
+}
+
+struct ExerciseHint: Codable, Hashable {
+  var kind: String
+  var label: String
+  var reason: String
+  var weightLb: Double?
+  var swapExerciseId: String?
+  var swapName: String?
 }
 
 struct WorkoutSession: Codable, Identifiable, Hashable {
@@ -57,6 +83,8 @@ struct WorkoutSession: Codable, Identifiable, Hashable {
   var exercises: [SessionExercise]
   var glucose: WorkoutGlucose?
   var place: String? = nil
+  var backHurting: Bool? = nil
+  var quick: Bool? = nil
 
   var isLocal: Bool { id.hasPrefix("local-") }
 

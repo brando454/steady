@@ -49,6 +49,11 @@ import {
   startSession,
   setSessionPlace,
   suggestExercises,
+  setBackHurting,
+  acceptHint,
+  logExerciseSets,
+  getCoverage,
+  startQuickWorkout,
   swapExercise,
   updatePlannedSet,
 } from "./data";
@@ -213,6 +218,9 @@ export function createApp(passcode: string) {
     res.json(await startSession(dayId, place));
   }));
   app.post("/api/sessions/:id/place", asyncRoute(async (req, res) => res.json(await setSessionPlace(req.params.id, req.body?.place))));
+  app.post("/api/sessions/:id/back", asyncRoute(async (req, res) => res.json(await setBackHurting(req.params.id, req.body?.hurting === true))));
+  app.post("/api/sessions/:id/hint", asyncRoute(async (req, res) => res.json(await acceptHint(req.params.id, req.body ?? {}))));
+  app.post("/api/session-exercises/:id/log-all", asyncRoute(async (req, res) => res.json(await logExerciseSets(req.params.id))));
   app.get("/api/sessions/:id", asyncRoute(async (req, res) => {
     const session = await getSession(req.params.id);
     if (!session) throw new HttpError(404, "Workout not found");
@@ -244,7 +252,9 @@ export function createApp(passcode: string) {
   app.post("/api/sessions/:id/rounds/remove", asyncRoute(async (req, res) => res.json(await removeRound(req.params.id, req.body ?? {}))));
   app.delete("/api/sets/:id", asyncRoute(async (req, res) => res.json(await deleteSet(req.params.id))));
 
-  app.get("/api/exercises/suggest", asyncRoute(async (req, res) => res.json(await suggestExercises(req.query.q))));
+  app.get("/api/exercises/suggest", asyncRoute(async (req, res) => res.json(await suggestExercises(req.query.q, req.query.exerciseId))));
+  app.get("/api/coverage", asyncRoute(async (req, res) => res.json(await getCoverage(typeof req.query.date === "string" ? req.query.date : undefined))));
+  app.post("/api/quick", asyncRoute(async (req, res) => res.status(201).json(await startQuickWorkout(req.body ?? {}))));
   app.get("/api/history", asyncRoute(async (_req, res) => res.json(await listHistory())));
   app.get("/api/exercises/:id/history", asyncRoute(async (req, res) => res.json(await exerciseHistory(req.params.id))));
 

@@ -55,10 +55,25 @@ final class APIClient {
   func setPlace(_ id: String, place: String) async throws -> WorkoutSession {
     try await send("POST", "/api/sessions/\(enc(id))/place", body: ["place": AnyEncodable(place)])
   }
-  func suggestExercises(_ query: String) async throws -> [NamedSwap] {
+  func suggestExercises(_ query: String, exerciseId: String? = nil) async throws -> [NamedSwap] {
     struct Body: Decodable { var suggestions: [NamedSwap] }
-    let body: Body = try await send("GET", "/api/exercises/suggest?q=\(enc(query))")
+    var path = "/api/exercises/suggest?q=\(enc(query))"
+    if let exerciseId, !exerciseId.isEmpty { path += "&exerciseId=\(enc(exerciseId))" }
+    let body: Body = try await send("GET", path)
     return body.suggestions
+  }
+  func setBack(_ id: String, hurting: Bool) async throws -> WorkoutSession {
+    try await send("POST", "/api/sessions/\(enc(id))/back", body: ["hurting": AnyEncodable(hurting)])
+  }
+  func acceptHint(_ id: String, body: [String: AnyEncodable]) async throws -> WorkoutSession {
+    try await send("POST", "/api/sessions/\(enc(id))/hint", body: body)
+  }
+  func logAllSets(_ sessionExerciseId: String) async throws -> WorkoutSession {
+    try await send("POST", "/api/session-exercises/\(enc(sessionExerciseId))/log-all")
+  }
+  func coverage() async throws -> Coverage { try await send("GET", "/api/coverage") }
+  func startQuick(place: String, backHurting: Bool) async throws -> WorkoutSession {
+    try await send("POST", "/api/quick", body: ["place": AnyEncodable(place), "backHurting": AnyEncodable(backHurting)])
   }
   func session(_ id: String) async throws -> WorkoutSession { try await send("GET", "/api/sessions/\(enc(id))") }
   func finish(_ id: String) async throws -> WorkoutSession { try await send("POST", "/api/sessions/\(enc(id))/finish") }

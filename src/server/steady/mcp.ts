@@ -63,6 +63,9 @@ const TOOLS = [
   { name: "get_day", description: "One civil date: the day note, written goals, logged workouts with completion, and the mobility menu with each item done or not done, including the session id, time, and logged values.", inputSchema: { type: "object", properties: { date: { type: "string" } }, required: ["date"] } },
   { name: "get_day_notes", description: "Day notes for one date or an inclusive range. A missing day has no note.", inputSchema: { type: "object", properties: { date: { type: "string" }, start: { type: "string" }, end: { type: "string" } } } },
   { name: "set_day_note", description: "Write or replace the note for one date, such as how the back felt. Send an empty note to clear it. The note is not sent to Nightscout, Loop, or HealthKit.", inputSchema: { type: "object", properties: { date: { type: "string" }, note: { type: ["string", "null"] } }, required: ["date"] } },
+  { name: "get_coverage", description: "Weekly working sets per muscle group. Primary muscles count as 1, secondary as 0.5. behind is true when sets are under the minimum target. daysSince is days since that group was last trained.", inputSchema: { type: "object", properties: { date: { type: "string" } } } },
+  { name: "update_muscle_tags", description: "Set the primary and secondary muscle groups on one exercise. Muscles are quads, glutes, hamstrings, chest, upper_back, shoulders, biceps, triceps, core, calves. Does not change logged history.", inputSchema: { type: "object", properties: { exerciseId: { type: "string" }, primary: { type: "array", items: { type: "string" } }, secondary: { type: "array", items: { type: "string" } } }, required: ["exerciseId", "primary"] } },
+  { name: "update_muscle_target", description: "Set the weekly set target for one muscle group. minSets is the low end, maxSets the high end.", inputSchema: { type: "object", properties: { muscle: { type: "string" }, minSets: { type: "number" }, maxSets: { type: "number" } }, required: ["muscle", "minSets", "maxSets"] } },
 ];
 
 function sendRpc(req: Request, res: Response, body: unknown, status = 200) {
@@ -244,6 +247,25 @@ async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, 
       }),
       workouts,
     };
+  }
+  if (name === "get_coverage") {
+    const { getCoverage } = await import("../data");
+    return getCoverage(typeof args.date === "string" && args.date ? args.date : civilDate(now));
+  }
+  if (name === "update_muscle_tags") {
+    const { updateMuscleTags } = await import("../data");
+    const updated = await updateMuscleTags(cleanText(args.exerciseId, "Exercise", 80), args.primary, args.secondary);
+    await store.insertAudit({ action: "update_muscle_tags", targetKind: "plan", targetId: updated.id, clientName: client }, now);
+    return updated;
+  }
+  if (name === "update_muscle_target") {
+    const { updateMuscleTarget } = await import("../data");
+    const minSets = numberOrNull(args.minSets, "Minimum", 40);
+    const maxSets = numberOrNull(args.maxSets, "Maximum", 40);
+    if (minSets == null || maxSets == null) throw new HttpError(400, "Those targets look off");
+    const updated = await updateMuscleTarget(cleanText(args.muscle, "Muscle", 40), minSets, maxSets);
+    await store.insertAudit({ action: "update_muscle_target", targetKind: "plan", targetId: updated.muscle, clientName: client }, now);
+    return updated;
   }
   if (name === "update_home_alternates") {
     const raw = Array.isArray(args.updates) ? args.updates : [];

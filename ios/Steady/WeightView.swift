@@ -1,5 +1,45 @@
 import SwiftUI
 
+private struct CoverageCard: View {
+  @EnvironmentObject private var model: AppModel
+  @State private var showAll = false
+
+  var body: some View {
+    if let groups = model.coverage?.groups, !groups.isEmpty {
+      let shown = showAll ? groups : groups.filter(\.behind)
+      Card {
+        Text("Muscle coverage")
+          .font(.system(size: 17, weight: .semibold))
+        if shown.isEmpty {
+          Text("Every group is in range this week.")
+            .font(.system(size: 14))
+            .foregroundStyle(Theme.muted)
+        }
+        ForEach(shown) { group in
+          VStack(alignment: .leading, spacing: 4) {
+            HStack {
+              Text(group.label).font(.system(size: 15, weight: group.behind ? .semibold : .regular))
+              Spacer()
+              Text("\(Format.qty(group.sets)) of \(Format.qty(group.minSets)) sets")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.muted)
+            }
+            if showAll, let days = group.daysSince {
+              Text(days == 0 ? "Last trained today" : "Last trained \(days) days ago")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.muted)
+            }
+          }
+          .padding(.vertical, 4)
+        }
+        Button(showAll ? "Show only what's behind" : "See all groups") { showAll.toggle() }
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(Theme.accent)
+      }
+    }
+  }
+}
+
 struct WeightView: View {
   @EnvironmentObject private var model: AppModel
   @State private var text = ""
@@ -11,6 +51,7 @@ struct WeightView: View {
         .font(.system(size: 22, weight: .semibold))
         .foregroundStyle(Theme.text)
         .padding(.bottom, 4)
+      CoverageCard()
       BannerText(text: model.banner)
       if let data = model.weights {
         Card {
