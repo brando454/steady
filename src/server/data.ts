@@ -932,6 +932,24 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
   const lighter = session.completed_at ? false : await lighterWeek(dateOnly(session.week_start));
   const hints = session.completed_at ? new Map<string, ProgressionHint>() : await progressionForSession(id, exercises, backFeel, lighter);
   const machines = await machineSettingsFor(exerciseIds);
+  // Compare against one earlier completed workout per movement at the same location.
+  const previous = await rows<{exercise_id: string; set_index: number; weight_lb: number; reps: number}>(
+    pool,
+    `WITH prior AS (
+       SELECT DISTINCT ON (s.exercise_id) s.exercise_id, sx.session_id
+       FROM sets s JOIN session_exercises sx ON sx.id = s.session_exercise_id
+       JOIN sessions w ON w.id = sx.session_id
+       WHERE s.exercise_id = ANY($1::text[]) AND s.logged_at IS NOT NULL
+         AND w.deleted_at IS NULL AND w.completed_at <= $2 AND w.id <> $3
+         AND COALESCE(s.place, w.place, 'gym') = $4
+       ORDER BY s.exercise_id, w.completed_at DESC, w.id
+     )
+     SELECT s.exercise_id, s.set_index, s.weight_lb, s.reps FROM prior p
+     JOIN session_exercises sx ON sx.session_id = p.session_id
+     JOIN sets s ON s.session_exercise_id = sx.id AND s.exercise_id = p.exercise_id
+     WHERE s.logged_at IS NOT NULL AND s.weight_lb IS NOT NULL AND s.reps IS NOT NULL
+       AND COALESCE(s.place, (SELECT place FROM sessions WHERE id = p.session_id), 'gym') = $4
+     ORDER BY s.set_index`, [exerciseIds, session.started_at, id, session.place ?? "gym"]);
   const dtoExercises: SessionExerciseDTO[] = exercises.map((exercise) => {
     const copy = historyCopy(history, exercise.exercise_id, exercise.measure, exercise.per_side, id);
     const sets: SetDTO[] = setRows
@@ -966,6 +984,8 @@ export async function getSession(id: string): Promise<SessionDTO | null> {
       perSide: exercise.per_side,
       notes: exercise.notes,
       cardioMin: exercise.cardio_min,
+      previous: previous.filter(row => row.exercise_id === exercise.exercise_id)
+        .map(row => ({ index: row.set_index, weight: Number(row.weight_lb), reps: Number(row.reps) })),
       lastTime: copy.lastTime,
       lastWeightLb: copy.lastWeightLb,
       prLine: copy.prLine,
@@ -1336,6 +1356,42 @@ export async function updatePlannedSet(setId: string, body: Record<string, unkno
       await client.query("UPDATE sets SET weight_lb = $1, reps = $2 WHERE id = $3", [weight, reps, setId]);
     }
     return set.session_id;
+  });
+  return requireSession(sessionId);
+}
+
+// A round undo is atomic. Require the original timestamp so stale undo cannot erase a re-log.
+export async function correctSets(sessionId: string, body: Record<string, unknown>): Promise<SessionDTO> {
+  const items = body.sets;
+  const undo = body.action === "undo";
+  if ((!undo && body.action !== "edit") || !Array.isArray(items) || !items.length || items.length > 20 || (!undo && items.length !== 1))
+    throw new HttpError(400, "Choose a logged set");
+  await tx(async client => {
+    await client.query("SELECT id FROM sessions WHERE id = $1 FOR UPDATE", [sessionId]);
+    const changed = new Set<string>();
+    for (const item of items) {
+      const id = cleanText(item?.id, "Set", 80);
+      const [row] = await rows<{exercise_id: string; logged_at: Date | null; is_cardio: boolean}>(client,
+        `SELECT s.exercise_id, s.logged_at, sx.is_cardio FROM sets s
+         JOIN session_exercises sx ON sx.id = s.session_exercise_id JOIN sessions w ON w.id = sx.session_id
+         WHERE s.id = $1 AND w.id = $2 AND w.deleted_at IS NULL AND w.completed_at IS NULL FOR UPDATE OF s`, [id, sessionId]);
+      if (!row?.logged_at || stamp(row.logged_at) !== item.loggedAt)
+        throw new HttpError(409, "Set changed or workout finished. Reopen the workout.");
+      if (undo) {
+        await client.query("UPDATE sets SET logged_at = NULL, is_pr = false, pr_kind = NULL WHERE id = $1", [id]);
+      } else if (row.is_cardio) {
+        const minutes = readNumber(body.minutes, "Minutes", 300);
+        if (minutes <= 0) throw new HttpError(400, "Enter the minutes");
+        await client.query("UPDATE sets SET duration_sec = $2 WHERE id = $1", [id, Math.round(minutes * 60)]);
+      } else {
+        const weight = optionalNumber(body.weightLb, "Weight", 2000);
+        const reps = readNumber(body.reps, "Reps", 500);
+        if (weight == null || reps <= 0) throw new HttpError(400, "Enter weight and reps");
+        await client.query("UPDATE sets SET weight_lb = $2, reps = $3 WHERE id = $1", [id, weight, reps]);
+      }
+      if (!row.is_cardio) changed.add(row.exercise_id);
+    }
+    for (const exercise of changed) await recomputePrs(client, exercise);
   });
   return requireSession(sessionId);
 }

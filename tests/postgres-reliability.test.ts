@@ -8,7 +8,7 @@ const isolated = process.env.DATABASE_URL === "postgres://postgres:test@127.0.0.
 test("Postgres preserves workout clocks and serializes competing retries", { skip: !isolated }, async () => {
   const { pool } = await import("../src/server/db");
   try {
-    const { startSession, logSet, finishSession } = await import("../src/server/data");
+    const { startSession, logSet, correctSets, finishSession } = await import("../src/server/data");
     const { PgAbblStore } = await import("../src/server/abbl/pg");
     const replay = { requestId: randomUUID(), startedAt: "2025-01-06T06:25:00.000Z" };
     const [session, retry] = await Promise.all([startSession("bs1", "gym", replay), startSession("bs1", "gym", replay)]);
@@ -19,10 +19,26 @@ test("Postgres preserves workout clocks and serializes competing retries", { ski
     const loggedAt = "2025-01-06T06:35:00.000Z";
     const saved = await logSet(set.id, { weightLb: 60, reps: 8, loggedAt });
     assert.equal(saved.exercises[0].sets[0].loggedAt, loggedAt);
+    const target = { id: set.id, loggedAt };
+    const edit = { action: "edit", sets: [target], weightLb: 72.5, reps: 10 };
+    const revised = (await correctSets(session.id, edit)).exercises[0].sets[0];
+    assert.equal(revised.loggedAt, loggedAt);
+    assert.equal(revised.weightLb, 72.5);
+    assert.equal(revised.reps, 10);
+    await assert.rejects(correctSets(session.id, { ...edit, reps: 0 }));
+    await assert.rejects(correctSets(session.id, { action: "undo", sets: [target, target] }));
+    const undone = (await correctSets(session.id, { action: "undo", sets: [target] })).exercises[0].sets[0];
+    assert.equal(undone.loggedAt, null);
+    assert.equal(undone.isPr, false);
+    await logSet(set.id, { weightLb: 60, reps: 8, loggedAt: "2025-01-06T06:36:00.000Z" });
+    await assert.rejects(correctSets(session.id, edit));
     const end = "2025-01-06T06:55:00.000Z";
     assert.equal((await finishSession(session.id, end)).completedAt, end);
     assert.equal((await startSession("bs1", "gym", replay)).id, session.id);
 
+    await assert.rejects(correctSets(session.id, { ...edit, sets: [{ ...target, loggedAt: "2025-01-06T06:36:00.000Z" }] }));
+    const later = await startSession("bs1", "gym", { requestId: randomUUID(), startedAt: "2025-01-13T06:25:00.000Z" });
+    assert.deepEqual(Reflect.get(later.exercises[0], "previous")[0], { index: set.setIndex, weight: 60, reps: 8 });
     const store = new PgAbblStore();
     const user = await store.createUser({ name: "Fixture", email: null, admin: false });
     const meal: NewMeal = {

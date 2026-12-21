@@ -39,6 +39,7 @@ import {
   addRound,
   logRound,
   logSet,
+  correctSets,
   removeRound,
   skipExercise,
   skipSet,
@@ -254,6 +255,7 @@ export function createApp(passcode: string) {
   app.post("/api/sessions/:id/swap", asyncRoute(async (req, res) => res.json(await swapExercise(req.params.id, req.body ?? {}))));
   app.post("/api/session-exercises/:id/sets", asyncRoute(async (req, res) => res.json(await addSet(req.params.id))));
   app.patch("/api/sets/:id", asyncRoute(async (req, res) => res.json(await updatePlannedSet(req.params.id, req.body ?? {}))));
+  app.post("/api/sessions/:id/corrections", asyncRoute(async (req, res) => res.json(await correctSets(req.params.id, req.body ?? {}))));
   app.post("/api/sets/:id/log", asyncRoute(async (req, res) => res.json(await logSet(req.params.id, req.body ?? {}))));
   app.post("/api/sets/:id/skip", asyncRoute(async (req, res) => res.json(await skipSet(req.params.id))));
   app.post("/api/sets/:id/unskip", asyncRoute(async (req, res) => res.json(await unskipSet(req.params.id))));
