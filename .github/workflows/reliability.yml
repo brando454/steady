@@ -49,5 +49,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Replay an offline workout using a local URL fixture
         run: |
-          swiftc ios/Steady/{APIClient,Outbox,Models}.swift ios/ci/ReplayTests.swift -o "$RUNNER_TEMP/replay"
+          swiftc ios/Steady/{APIClient,Outbox,Models,LiveLine}.swift ios/ci/ReplayTests.swift -o "$RUNNER_TEMP/replay"
           "$RUNNER_TEMP/replay"

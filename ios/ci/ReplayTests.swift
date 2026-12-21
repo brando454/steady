@@ -1,4 +1,4 @@
-// Standalone macOS test. Compile with Models.swift, APIClient.swift and Outbox.swift.
+// Standalone macOS test. Compile with Models.swift, APIClient.swift, LiveLine.swift and Outbox.swift.
 import Foundation
 
 // The unrelated draft formatter normally lives in the UIKit target.
@@ -90,6 +90,14 @@ struct ReplayTests {
     exercise.sets = [prior, WorkoutSet(id: "skip", setIndex: 2, isPr: false, label: "", skipped: true)]
     precondition(exercise.preceding(WorkoutSet(id: "next", setIndex: 3, isPr: false, label: ""))?.weightLb == 75)
     precondition(exercise.preceding(prior) == nil)
+    var other = movement
+    other.name = "Leg press"
+    other.id = "second"
+    other.sets[0].id = "leg"
+    server.exercises.append(other)
+    precondition(LiveLine.current(session: server, drafts: [:], selected: "leg")?.shortName == "Leg press")
+    server.exercises[1].sets[0].skipped = true
+    precondition(LiveLine.current(session: server, drafts: [:], selected: "leg")?.shortName == "Row")
     print("Passed edit and undo payloads, prior set matching and comparison decoding")
     print("Passed offline replay, time preservation, ID mapping, checkpoints and legacy decoding")
   }
