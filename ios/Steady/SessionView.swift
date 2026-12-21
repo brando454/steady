@@ -5,13 +5,16 @@ struct SessionView: View {
   @EnvironmentObject private var model: AppModel
   var sessionId: String
   @State private var swapExercise: SessionExercise?
-  @State private var confirmFinish = false
   @State private var confirmDiscard = false
   @State private var showMuscles = false
   @State private var showBack = false
   @State private var backAfterMuscles = false
   @State private var settingsExercise: SessionExercise?
-  @FocusState private var focusedField: SetField?
+  @AppStorage("session.focus") private var focus = true
+  @State private var entry: EntryTarget?
+  @State private var order: [String] = []
+  @State private var recap = false
+  @State private var showingOrder = false
 
   var body: some View {
     ScrollViewReader { proxy in
@@ -26,15 +29,8 @@ struct SessionView: View {
           } else {
             glucoseCard(session)
           }
-          BannerText(text: model.banner)
-          ForEach(sessionBlocks(session.exercises)) { block in
-            switch block.kind {
-            case .single(let exercise):
-              exerciseCard(session, exercise).id(exercise.id)
-            case .superset(let title, let members):
-              supersetCard(session, title, members).id(members.first?.id ?? block.id)
-            }
-          }
+          if session.completedAt != nil { BannerText(text: model.banner) }
+          workout(session)
           if session.completedAt == nil {
             Button("Discard workout") { confirmDiscard = true }
               .font(.system(size: 14, weight: .semibold))
@@ -46,6 +42,7 @@ struct SessionView: View {
         }
       }
       .onAppear {
+        order = UserDefaults.standard.stringArray(forKey: "order." + sessionId) ?? []
         model.openSession(sessionId)
         if let anchor = model.scrollAnchor[sessionId] {
           DispatchQueue.main.async {
@@ -60,6 +57,33 @@ struct SessionView: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) { dock }
+    .disabled(model.logInFlight)
+    .sheet(item: $entry) { target in
+      WorkoutPad(target: target, draft: SetDraft(set: target.row, exercise: target.exercise),
+                 field: target.field, save: { draft in
+        if target.warmup {
+          let key = "warm." + target.exercise.id
+          let old = UserDefaults.standard.string(forKey: key) ?? ""
+          UserDefaults.standard.set(old + (old.isEmpty ? "" : " · ") + draft.weight + " × " + draft.reps, forKey: key)
+        } else if target.row.loggedAt != nil {
+          model.correct([target.row], edit: draft)
+        } else {
+          model.changeDraft(setId: target.id, draft)
+        }
+      }, undo: target.row.loggedAt == nil ? nil : { model.correct([target.row]) })
+    }
+    .sheet(isPresented: $recap) {
+      if let session = model.session {
+        NavigationStack {
+          ScrollView { SessionTotals(session: session, recap: true).padding() }
+            .navigationTitle("Workout recap")
+            .toolbar { Button("Keep training") { recap = false } }
+            .safeAreaInset(edge: .bottom) {
+              PrimaryButton(title: "Finish workout") { recap = false; model.finishWorkout() }.padding()
+            }
+        }
+      }
+    }
     .sheet(item: $swapExercise) { exercise in
       SwapSheet(exercise: exercise) { swapExercise = nil }
     }
@@ -76,12 +100,6 @@ struct SessionView: View {
     }
     .sheet(item: $settingsExercise) { exercise in
       MachineSettingsSheet(exerciseId: exercise.exerciseId, name: exercise.name, current: exercise.machine) {}
-    }
-    .confirmationDialog("Finish this workout?", isPresented: $confirmFinish, titleVisibility: .visible) {
-      Button("Finish") { model.finishWorkout() }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text("It will count for this week.")
     }
     .confirmationDialog("Discard this workout?", isPresented: $confirmDiscard, titleVisibility: .visible) {
       Button("Discard", role: .destructive) { model.discardWorkout() }
@@ -222,6 +240,10 @@ struct SessionView: View {
           }
         }
         .id(exercise.id)
+        if exercise.skipped != true { options(exercise, session) }
+        if let hint = exercise.hint, session.completedAt == nil {
+          ExerciseHintRow(sessionId: session.id, exerciseId: exercise.id, hint: hint)
+        }
       }
       ForEach(indexes, id: \.self) { index in
         let round = members.compactMap { exercise -> (SessionExercise, WorkoutSet)? in
@@ -272,6 +294,7 @@ struct SessionView: View {
                   }
                 }
                 movementSteppers(session, item.exercise, item.set)
+                rowTools(session, item.exercise, item.set)
               }
               .contextMenu {
                 if session.completedAt == nil && item.set.loggedAt == nil {
@@ -308,30 +331,14 @@ struct SessionView: View {
       stepper(
         label: "\(exercise.name) weight",
         field: .weight(set.id),
-        text: Binding(
-          get: { model.drafts[set.id]?.weight ?? "" },
-          set: { value in
-            var draft = model.drafts[set.id] ?? SetDraft(set: set, exercise: exercise)
-            draft.weight = sanitize(value, decimal: true)
-            model.selectSet(set.id, exerciseId: exercise.id)
-            model.changeDraft(setId: set.id, draft)
-          }
-        ),
+        text: model.drafts[set.id]?.weight ?? "",
         minus: { model.step(setId: set.id, weight: -1) },
         plus: { model.step(setId: set.id, weight: 1) }
       )
       stepper(
         label: exercise.measure == "meters" ? "\(exercise.name) meters" : "\(exercise.name) reps",
         field: .reps(set.id),
-        text: Binding(
-          get: { model.drafts[set.id]?.reps ?? "" },
-          set: { value in
-            var draft = model.drafts[set.id] ?? SetDraft(set: set, exercise: exercise)
-            draft.reps = sanitize(value, decimal: false)
-            model.selectSet(set.id, exerciseId: exercise.id)
-            model.changeDraft(setId: set.id, draft)
-          }
-        ),
+        text: model.drafts[set.id]?.reps ?? "",
         minus: { model.step(setId: set.id, reps: -1) },
         plus: { model.step(setId: set.id, reps: 1) }
       )
@@ -390,11 +397,12 @@ struct SessionView: View {
       if let notes = exercise.notes, !notes.isEmpty {
         Text(notes).font(.system(size: 13)).foregroundStyle(Theme.muted)
       }
+      if !exercise.isCardio { options(exercise, session) }
       ForEach(exercise.sets) { set in
         setRow(session, exercise, set)
       }
       if session.quick == true && session.completedAt == nil {
-        Button("Log all sets") { model.logAllSets(exercise.id) }
+        Button("Log all sets · " + exercise.name) { model.logAllSets(exercise.id) }
           .font(.system(size: 14, weight: .semibold))
           .foregroundStyle(Theme.accent)
       }
@@ -475,16 +483,7 @@ struct SessionView: View {
           stepper(
             label: exercise.isCardio ? "minutes" : "weight",
             field: exercise.isCardio ? .minutes(set.id) : .weight(set.id),
-            text: Binding(
-              get: { exercise.isCardio ? (model.drafts[set.id]?.minutes ?? "") : (model.drafts[set.id]?.weight ?? "") },
-              set: { value in
-                var draft = model.drafts[set.id] ?? SetDraft(set: set, exercise: exercise)
-                let clean = sanitize(value, decimal: !exercise.isCardio)
-                if exercise.isCardio { draft.minutes = clean } else { draft.weight = clean }
-                model.selectSet(set.id, exerciseId: exercise.id)
-                model.changeDraft(setId: set.id, draft)
-              }
-            ),
+            text: exercise.isCardio ? (model.drafts[set.id]?.minutes ?? "") : (model.drafts[set.id]?.weight ?? ""),
             minus: {
               if exercise.isCardio { model.step(setId: set.id, minutes: -1) }
               else { model.step(setId: set.id, weight: -1) }
@@ -498,15 +497,7 @@ struct SessionView: View {
             stepper(
               label: exercise.measure == "meters" ? "meters" : "reps",
               field: .reps(set.id),
-              text: Binding(
-                get: { model.drafts[set.id]?.reps ?? "" },
-                set: { value in
-                  var draft = model.drafts[set.id] ?? SetDraft(set: set, exercise: exercise)
-                  draft.reps = sanitize(value, decimal: false)
-                  model.selectSet(set.id, exerciseId: exercise.id)
-                  model.changeDraft(setId: set.id, draft)
-                }
-              ),
+              text: model.drafts[set.id]?.reps ?? "",
               minus: { model.step(setId: set.id, reps: -1) },
               plus: { model.step(setId: set.id, reps: 1) }
             )
@@ -514,6 +505,7 @@ struct SessionView: View {
       }
       .disabled(locked)
       .opacity(set.skipped == true ? 0.55 : (locked ? 0.72 : 1))
+      if set.skipped != true { rowTools(session, exercise, set) }
       if set.skipped == true && session.completedAt == nil {
         Button("Undo") { model.unskipSet(id: set.id) }
           .font(.system(size: 13, weight: .semibold))
@@ -534,13 +526,19 @@ struct SessionView: View {
     }
   }
 
-  private func stepper(label: String, field: SetField, text: Binding<String>, minus: @escaping () -> Void, plus: @escaping () -> Void) -> some View {
+  private func stepper(label: String, field: SetField, text: String, minus: @escaping () -> Void, plus: @escaping () -> Void) -> some View {
     HStack(spacing: 0) {
       Button("−", action: minus).frame(width: 36, height: 40)
-      TextField(label, text: text)
-        .focused($focusedField, equals: field)
-        .accessibilityLabel(label)
-        .keyboardType(.decimalPad)
+      Button {
+        if let exercise = model.session?.exercises.first(where: { $0.sets.contains { $0.id == field.setId } }),
+           let row = exercise.sets.first(where: { $0.id == field.setId }) {
+          model.selectSet(row.id, exerciseId: exercise.id)
+          entry = EntryTarget(exercise: exercise, row: row, field: field.kind)
+        }
+      } label: {
+        Text(text.isEmpty ? "—" : text)
+          .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+      }.accessibilityLabel(label + " " + text)
         .multilineTextAlignment(.center)
         .font(.system(size: 16, weight: .regular))
         .frame(minWidth: 44)
@@ -551,18 +549,14 @@ struct SessionView: View {
     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
   }
 
-  private func sanitize(_ value: String, decimal: Bool) -> String {
-    var seenDot = false
-    return value.filter { char in
-      if char.isNumber { return true }
-      if decimal && char == "." && !seenDot { seenDot = true; return true }
-      return false
-    }
-  }
-
   @ViewBuilder private var dock: some View {
     if let session = model.session, session.completedAt == nil, session.id == sessionId || (session.isLocal && sessionId.hasPrefix("local-")) {
       VStack(spacing: 8) {
+        if let banner = model.banner { Text(banner).font(.caption).foregroundStyle(Theme.warn) }
+        if !model.undoSets.isEmpty {
+          let recent = model.undoSets
+          Button("Undo last log") { model.correct(recent) }.font(.subheadline.bold())
+        }
         HStack {
           TimelineView(.periodic(from: .now, by: 1)) { context in
             let left = model.restEnds.map { max(0, Int($0.timeIntervalSince(context.date).rounded(.up))) }
@@ -590,16 +584,13 @@ struct SessionView: View {
             .foregroundStyle(Theme.muted)
         }
         if let current = current(session), model.drafts[current.set.id] != nil {
-          LogSetButton(title: current.exercise.isCardio ? "Log cardio" : "Log set \(current.set.setIndex)") {
-            logTapped()
-          }
-          .frame(maxWidth: .infinity, minHeight: 44)
+          logButton(current.set)
         } else if model.workingExerciseId != nil, session.exercises.contains(where: { exercise in
           exercise.id != model.workingExerciseId && exercise.skipped != true && exercise.sets.contains { $0.loggedAt == nil && $0.skipped != true }
         }) {
-          PrimaryButton(title: "Next exercise", enabled: !model.busy) { model.moveOn() }
+          PrimaryButton(title: "Next exercise", enabled: !model.busy) { nextOpen(session) }
         } else {
-          PrimaryButton(title: "Finish", enabled: !model.busy) { confirmFinish = true }
+          PrimaryButton(title: "Finish", enabled: !model.busy) { recap = true }
         }
       }
       .padding(.horizontal, 16)
@@ -621,12 +612,127 @@ struct SessionView: View {
     return session.currentSet()
   }
 
-  private func logTapped() {
-    if let focusedField, let text = FocusedFieldReader.text {
-      model.applyFocusedNumber(setId: focusedField.setId, kind: focusedField.kind, text: text)
+  private func logButton(_ row: WorkoutSet) -> some View {
+    let targets = model.targets()
+    let ids = targets.map { $0.1.id }
+    return Button { model.logCurrent(expected: ids) } label: {
+      VStack(spacing: 3) {
+        ForEach(targets.map { RoundMove(exercise: $0.0, set: $0.1) }) { item in
+          if let draft = model.drafts[item.id] {
+            let value = item.exercise.isCardio ? draft.minutes + " min" :
+              draft.weight + " lb × " + draft.reps + (item.exercise.measure == "meters" ? " m" : "")
+            Text(item.exercise.name + " · " + value).font(.subheadline.bold())
+          }
+        }
+        Text(model.logInFlight ? "Saving…" : (targets.count > 1 ? "Log round " : "Log set ") + String(row.setIndex)).font(.footnote)
+      }.padding(8).frame(maxWidth: .infinity, minHeight: 50)
+        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 15)).foregroundStyle(Theme.onAccent)
+    }.buttonStyle(.plain)
+  }
+
+  private func rowTools(_ session: WorkoutSession, _ exercise: SessionExercise, _ row: WorkoutSet) -> some View {
+    RowTools(exercise, row, session) {
+      entry = EntryTarget(exercise: exercise, row: row, field: exercise.isCardio ? "minutes" : "weight")
     }
-    model.logCurrent()
-    focusedField = nil
+  }
+
+  private func options(_ ex: SessionExercise, _ session: WorkoutSession) -> some View {
+    MovementOptions(ex, session) {
+      let row = WorkoutSet(id: UUID().uuidString, setIndex: 0, weightLb: 0, reps: 8, isPr: false, label: "Warm-up")
+      entry = EntryTarget(exercise: ex, row: row, field: "weight", warmup: true)
+    }
+  }
+
+  private func blocks(_ session: WorkoutSession) -> [SessionBlock] {
+    sessionBlocks(session.exercises).sorted { (order.firstIndex(of: $0.id) ?? Int.max) < (order.firstIndex(of: $1.id) ?? Int.max) }
+  }
+
+  private func choose(_ block: SessionBlock) {
+    if let ex = block.members.first(where: { $0.skipped != true && $0.sets.contains { $0.loggedAt == nil && $0.skipped != true } }),
+       let row = ex.sets.first(where: { $0.loggedAt == nil && $0.skipped != true }) {
+      model.selectSet(row.id, exerciseId: ex.id)
+    } else {
+      model.currentSetId = nil
+      model.workingExerciseId = block.members.first?.id
+    }
+    model.pendingScroll = block.id
+  }
+
+  private func nextOpen(_ session: WorkoutSession) {
+    let list = blocks(session)
+    let i = list.firstIndex { $0.members.contains { $0.id == model.workingExerciseId } } ?? 0
+    if let next = (Array(list.dropFirst(i+1)) + list.prefix(i+1)).first(where: { $0.hasOpen }) { choose(next) }
+  }
+
+  @ViewBuilder private func workout(_ session: WorkoutSession) -> some View {
+    let list = blocks(session)
+    let active = list.firstIndex { $0.members.contains { $0.id == (model.workingExerciseId ?? session.currentSet()?.exercise.id) } } ?? 0
+    let finished = session.completedAt != nil
+    Card {
+      SessionTotals(session: session, recap: finished)
+      if !finished {
+        HStack {
+          Picker("View", selection: $focus) {
+            Text("Focus").tag(true)
+            Text("All exercises").tag(false)
+          }.pickerStyle(.segmented)
+          Button(showingOrder ? "Done" : "Order") { showingOrder.toggle() }
+        }
+        if showingOrder {
+          ForEach(list.indices, id: \.self) { index in
+            HStack {
+              Text(list[index].title).font(.subheadline)
+              Spacer()
+              ForEach([-1,1], id: \.self) { delta in
+                Button {
+                  order = list.map(\.id)
+                  order.swapAt(index, index + delta)
+                  UserDefaults.standard.set(order, forKey: "order." + session.id)
+                } label: { Image(systemName: delta < 0 ? "arrow.up" : "arrow.down").frame(width: 38, height: 38) }
+                  .disabled(!list.indices.contains(index + delta))
+              }
+            }
+          }
+        }
+        if !list.isEmpty {
+          HStack {
+            Button { choose(list[active-1]) } label: { Image(systemName: "chevron.left").frame(width: 40, height: 40) }.disabled(active == 0)
+            Spacer()
+            Button("Review · \(active + 1) of \(list.count)") { recap = true }
+            Spacer()
+            Button { choose(list[active+1]) } label: { Image(systemName: "chevron.right").frame(width: 40, height: 40) }.disabled(active+1 == list.count)
+          }
+        }
+      }
+    }
+    ForEach(list) { block in
+      if finished || block.id == list.dropFirst(active).first?.id {
+        Group {
+          switch block.kind {
+          case .single(let ex): exerciseCard(session, ex)
+          case .superset(let title, let members): supersetCard(session, title, members)
+          }
+        }.id(block.id)
+          .simultaneousGesture(DragGesture(minimumDistance: 45).onEnded { drag in
+            let dx = drag.translation.width
+            let dest = active + (dx < 0 ? 1 : -1)
+            guard focus, !finished, abs(dx) > max(75, abs(drag.translation.height) * 2), list.indices.contains(dest) else { return }
+            choose(list[dest])
+          })
+      } else if !focus {
+        Button { choose(block) } label: {
+          Card {
+            HStack {
+              Text(block.title).font(.subheadline.bold()).multilineTextAlignment(.leading)
+              Spacer()
+              let rows = block.members.flatMap(\.sets)
+              Text("\(rows.filter { $0.loggedAt != nil }.count)/\(rows.count)")
+              Image(systemName: "chevron.down")
+            }
+          }
+        }.id(block.id)
+      }
+    }
   }
 }
 
@@ -686,28 +792,6 @@ private enum SetField: Hashable {
     case .reps: return "reps"
     case .minutes: return "minutes"
     }
-  }
-}
-
-private enum FocusedFieldReader {
-  static var text: String? {
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    for scene in scenes {
-      for window in scene.windows where window.isKeyWindow {
-        return (window.findFirstResponder() as? UITextField)?.text
-      }
-    }
-    return nil
-  }
-}
-
-private extension UIView {
-  func findFirstResponder() -> UIView? {
-    if isFirstResponder { return self }
-    for child in subviews {
-      if let found = child.findFirstResponder() { return found }
-    }
-    return nil
   }
 }
 
@@ -861,6 +945,15 @@ private struct RoundMove: Identifiable {
 }
 
 private struct SessionBlock: Identifiable {
+  var members: [SessionExercise] {
+    switch kind {
+    case .single(let ex): return [ex]
+    case .superset(_, let members): return members
+    }
+  }
+  var title: String { members.map(\.name).joined(separator: " + ") }
+  var hasOpen: Bool { members.contains { $0.skipped != true && $0.sets.contains { $0.loggedAt == nil && $0.skipped != true } } }
+
   enum Kind {
     case single(SessionExercise)
     case superset(title: String, members: [SessionExercise])

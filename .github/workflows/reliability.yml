@@ -42,3 +42,12 @@ jobs:
         if: success() || failure()
       - run: npm run build
         if: success() || failure()
+  offline-replay:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay an offline workout using a local URL fixture
+        run: |
+          swiftc ios/Steady/{APIClient,Outbox,Models}.swift ios/ci/ReplayTests.swift -o "$RUNNER_TEMP/replay"
+          "$RUNNER_TEMP/replay"
