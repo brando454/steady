@@ -167,7 +167,7 @@ export type AbblStore = {
   listMeals(userId: string, date: string): Promise<MealRecord[]>;
   listMealsBetween(userId: string, start: string, end: string): Promise<MealRecord[]>;
   getMeal(userId: string, id: string): Promise<MealRecord | null>;
-  insertMeal(userId: string, meal: NewMeal): Promise<MealRecord>;
+  insertMeal(userId: string, meal: NewMeal, requestId?: string): Promise<MealRecord>;
   updateMeal(userId: string, id: string, meal: NewMeal): Promise<MealRecord | null>;
   deleteMeal(userId: string, id: string, deletedAt: Date): Promise<boolean>;
   listDeletedMeals(userId: string): Promise<MealRecord[]>;

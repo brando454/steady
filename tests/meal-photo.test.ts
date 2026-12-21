@@ -3,7 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 
 const photo = fs.readFileSync(new URL("../ios/Steady/MealPhoto.swift", import.meta.url), "utf8");
-const food = fs.readFileSync(new URL("../ios/Steady/FoodView.swift", import.meta.url), "utf8");
+const camera = fs.readFileSync(new URL("../ios/Steady/CameraPicker.swift", import.meta.url), "utf8");
 const model = fs.readFileSync(new URL("../ios/Steady/AppModel.swift", import.meta.url), "utf8");
 const plist = fs.readFileSync(new URL("../ios/Steady/Info.plist", import.meta.url), "utf8");
 const web = fs.readFileSync(new URL("../src/client/screens/Food.tsx", import.meta.url), "utf8");
@@ -47,16 +47,11 @@ test("a thumbnail over the limit is dropped, and a smaller one is kept", () => {
   assert.equal(stored(130_000, 130_000), null);
 });
 
-test("Food can take or choose a photo, preview it, and estimate before logging", () => {
-  assert.match(food, /Take photo/);
-  assert.match(food, /Choose photo/);
-  assert.match(food, /Remove photo/);
-  assert.match(food, /Estimating…/);
-  assert.match(food, /imageDataUrl: image/);
-  assert.match(food, /draft\.photo = prepared\.preview/);
-  assert.match(food, /estimateImage = prepared\.estimate/);
-  assert.match(food, /AppModel\.offlineEstimate/);
-  assert.match(food, /UIImagePickerController\.isSourceTypeAvailable\(\.camera\)/);
+test("the retained camera, estimate and offline meal helpers handle photos", () => {
+  assert.match(camera, /picker.sourceType = \.camera/);
+  assert.match(camera, /parent.onImage\(image\)/);
+  assert.match(photo, /preview: preview, estimate: estimate/);
+  assert.match(model, /api.estimate\(note: note, imageDataUrl: imageDataUrl\)/);
   assert.match(plist, /NSCameraUsageDescription/);
   assert.match(plist, /NSPhotoLibraryUsageDescription/);
   assert.match(model, /static let offlineEstimate/);

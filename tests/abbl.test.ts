@@ -1124,3 +1124,33 @@ test("ABBL does not call Nightscout or send email", () => {
     assert.equal(source.includes("ABBL_ADMIN_EMAIL"), false, file);
   }
 });
+
+test("meal retries create one row, independent logs stay distinct, and a retry never resurrects a deletion", async () => {
+  resetRateLimit();
+  process.env.ABBL_ADMIN_SETUP_CODE = SETUP;
+  const store = new MemoryAbblStore();
+  const server = await listen(store);
+  try {
+    const admin = await redeem(server.base, SETUP);
+    const headers = { Authorization: "Bearer " + admin.body.token, "Content-Type": "application/json" };
+    const url = server.base + "/api/abbl/v1/meals";
+    const log = (requestId?: string) => fetch(url, {
+      method: "POST", headers, body: JSON.stringify({ date: "2026-11-14", time: "08:27", items: [oats], requestId }),
+    }).then(json);
+    const key = "5ccfc412-89a2-4b40-9941-7be05619ef09";
+    const [first, second] = await Promise.all([log(key), log(key)]);
+    assert.equal(first.status, 201);
+    assert.deepEqual(first.body, second.body);
+    assert.equal(store.meals.size, 1);
+    const id = (first.body.meal as { id: string }).id;
+    await fetch(url + "/" + id, { method: "DELETE", headers });
+    assert.equal((await log(key)).status, 409);
+    assert.equal((await log("bad")).status, 400);
+    await log();
+    await log();
+    assert.equal(store.meals.size, 3);
+  } finally {
+    delete process.env.ABBL_ADMIN_SETUP_CODE;
+    await server.close();
+  }
+});
