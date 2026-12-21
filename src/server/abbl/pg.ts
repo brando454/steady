@@ -1,3 +1,4 @@
+import { HttpError } from "../util";
 import { randomUUID } from "crypto";
 import { pool, rows, tx, type Queryable } from "../db";
 import { INGREDIENT_UNITS, type Ingredient, type IngredientUnit, type Nutrients } from "./nutrients";
@@ -481,32 +482,36 @@ export class PgAbblStore implements AbblStore {
     }
   }
 
-  async insertMeal(userId: string, meal: NewMeal): Promise<MealRecord> {
-    const id = randomUUID();
-    await tx(async (client) => {
-      await client.query(
+  async insertMeal(userId: string, meal: NewMeal, requestId?: string): Promise<MealRecord> {
+    const id = requestId ?? randomUUID();
+    const inserted = await tx(async (client) => {
+      const result = await client.query(
         `INSERT INTO abbl_meals (id, user_id, meal_date, meal_time, meal, name, note, source_kind, source_client)
-         VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9)`,
+         VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING`,
         [id, userId, meal.date, meal.time, meal.meal, meal.name, meal.note, meal.source.kind, meal.source.client],
       );
+      if (!result.rowCount) return false;
       await this.writeMealItems(client, userId, id, meal.items);
+      return true;
     });
-    return { id, ...meal };
+    if (inserted) return { id, ...meal };
+    const existing = await this.getMeal(userId, id);
+    if (!existing || existing.deletedAt) throw new HttpError(409, "Meal no longer available");
+    return existing;
   }
 
   async updateMeal(userId: string, id: string, meal: NewMeal): Promise<MealRecord | null> {
-    const existing = await this.getMeal(userId, id);
-    if (!existing || existing.deletedAt) return null;
-    await tx(async (client) => {
-      await client.query(
+    return tx(async (client) => {
+      const result = await client.query(
         `UPDATE abbl_meals
          SET meal_date = $3::date, meal_time = $4, meal = $5, name = $6, note = $7, source_kind = $8, source_client = $9
          WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`,
         [userId, id, meal.date, meal.time, meal.meal, meal.name, meal.note, meal.source.kind, meal.source.client],
       );
+      if (!result.rowCount) return null;
       await this.writeMealItems(client, userId, id, meal.items);
+      return { id, ...meal };
     });
-    return { id, ...meal };
   }
 
   async deleteMeal(userId: string, id: string, deletedAt: Date): Promise<boolean> {

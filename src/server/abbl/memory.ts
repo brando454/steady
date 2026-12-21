@@ -1,3 +1,4 @@
+import { HttpError } from "../util";
 import { randomUUID } from "crypto";
 import type { Nutrients } from "./nutrients";
 import type {
@@ -220,8 +221,14 @@ export class MemoryAbblStore implements AbblStore {
     return row.meal;
   }
 
-  async insertMeal(userId: string, meal: NewMeal): Promise<MealRecord> {
-    const saved = { id: randomUUID(), ...meal };
+  async insertMeal(userId: string, meal: NewMeal, requestId?: string): Promise<MealRecord> {
+    const id = requestId ?? randomUUID();
+    const existing = this.meals.get(id);
+    if (existing) {
+      if (existing.userId !== userId || existing.meal.deletedAt) throw new HttpError(409, "Meal no longer available");
+      return existing.meal;
+    }
+    const saved = { id, ...meal };
     this.meals.set(saved.id, { userId, meal: saved });
     return saved;
   }
