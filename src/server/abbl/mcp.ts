@@ -158,17 +158,17 @@ async function callTool(store: AbblStore, user: AbblUser, clientName: string, na
     const days = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000);
     if (days > 366) throw new HttpError(400, "Pick a shorter range");
     const meals = await store.listMealsBetween(user.id, start, end);
-    const byDate = new Map<string, ReturnType<typeof totalNutrients>>();
+    const byDate = new Map<string, Ingredient["nutrients"][]>();
     for (const meal of meals) {
-      const nutrients = meal.items.map((item) => item.nutrients);
-      const current = byDate.get(meal.date);
-      byDate.set(meal.date, totalNutrients([...(current ? [current] : []), ...nutrients]));
+      const current = byDate.get(meal.date) ?? [];
+      current.push(...meal.items.map((item) => item.nutrients));
+      byDate.set(meal.date, current);
     }
     const all = meals.flatMap((meal) => meal.items.map((item) => item.nutrients));
     return {
       start,
       end,
-      days: [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, totals]) => ({ date, totals })),
+      days: [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, items]) => ({ date, totals: totalNutrients(items) })),
       totals: totalNutrients(all),
     };
   }

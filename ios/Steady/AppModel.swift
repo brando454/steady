@@ -709,7 +709,7 @@ final class AppModel: ObservableObject {
       return
     }
     if let existing = outbox.compactMap({ item -> WorkoutSession? in
-      if case .local(let workout) = item, workout.dayId == dayId, workout.session.completedAt == nil { return workout.session }
+      if case .local(let workout) = item, workout.dayId == dayId, workout.session.weekStart == Boise.weekStart(Boise.civil()), workout.session.completedAt == nil { return workout.session }
       return nil
     }).first {
       adopt(existing, keepDrafts: false)
@@ -717,7 +717,8 @@ final class AppModel: ObservableObject {
       workoutPath.append(WorkoutRoute.session(existing.id))
       return
     }
-    let local = makeLocalSession(day)
+    var local = makeLocalSession(day)
+    local.place = place
     outbox.append(.local(LocalWorkout(id: UUID(), dayId: dayId, session: local, actions: [], applied: 0, serverSessionId: nil, idMap: [:])))
     saveOutbox()
     adopt(local, keepDrafts: false)
@@ -755,6 +756,7 @@ final class AppModel: ObservableObject {
     defer { stayOnExerciseId = nil }
     let label = restLabel(current.exercise, session)
     let reps = ready.map { Double($0.2.reps) ?? $0.0.repCount }.min() ?? current.exercise.repCount
+    let loggedAt = ISO8601DateFormatter().string(from: Date())
     let superset = ready.count > 1 || (current.exercise.supersetGroup?.isEmpty == false && ready.count >= 1 && !current.exercise.isCardio && supersetMembers(current.exercise, session).count > 1)
     if session.isLocal {
       for item in ready {
@@ -785,9 +787,9 @@ final class AppModel: ObservableObject {
         online = false
         if superset {
           let sets = ready.map { RoundSetBody(id: $0.1.id, weightLb: Double($0.2.weight) ?? 0, reps: Double($0.2.reps) ?? 0) }
-          queue(method: "POST", path: "/api/sessions/\(session.id)/rounds", body: ["sets": AnyEncodable(sets)])
+          queue(method: "POST", path: "/api/sessions/\(session.id)/rounds", body: ["sets": AnyEncodable(sets), "loggedAt": AnyEncodable(loggedAt)])
         } else {
-          queue(method: "POST", path: "/api/sets/\(ready[0].1.id)/log", body: setBody(ready[0].0, ready[0].2))
+          queue(method: "POST", path: "/api/sets/\(ready[0].1.id)/log", body: setBody(ready[0].0, ready[0].2).merging(["loggedAt": AnyEncodable(loggedAt)]) { old, _ in old })
         }
         for item in ready {
           markLogged(setId: item.1.id, draft: item.2, exercise: item.0)
@@ -962,6 +964,7 @@ final class AppModel: ObservableObject {
       await sync()
       return
     }
+    let completedAt = ISO8601DateFormatter().string(from: Date())
     do {
       _ = try await api.finish(session.id)
       workoutPath = NavigationPath()
@@ -973,7 +976,7 @@ final class AppModel: ObservableObject {
     } catch {
       if APIError.isOffline(error) {
         online = false
-        queue(method: "POST", path: "/api/sessions/\(session.id)/finish", body: nil)
+        queue(method: "POST", path: "/api/sessions/\(session.id)/finish", body: ["completedAt": AnyEncodable(completedAt)])
         workoutPath = NavigationPath()
         self.session = nil
         rest.stop()
@@ -1168,6 +1171,9 @@ final class AppModel: ObservableObject {
     while let item = outbox.first {
       do {
         try await process(item)
+        if case .local(let latest) = outbox.first, latest.id == item.id, latest.applied < latest.actions.count {
+          continue
+        }
         if outbox.first?.id == item.id { outbox.removeFirst() }
         saveOutbox()
       } catch APIError.offline {
@@ -1207,7 +1213,10 @@ final class AppModel: ObservableObject {
       let synced = try await SyncEngine.replay(local: &workout, api: api) { updated in
         self.replaceLocal(updated)
       }
-      adopt(synced, keepDrafts: false)
+      if case .local(let latest) = outbox.first, latest.id == workout.id, latest.applied < latest.actions.count { return }
+      if session?.id == workout.session.id || session?.id == synced.id {
+        adopt(synced, keepDrafts: false)
+      }
     }
   }
 
@@ -1358,16 +1367,18 @@ final class AppModel: ObservableObject {
       createdExerciseId: createdExerciseId,
       swapExerciseId: swapId,
       scope: scope,
-      customName: custom
+      customName: custom,
+      recordedAt: ISO8601DateFormatter().string(from: Date())
     )
     if let index = localIndex(session.id) {
       if case .local(var workout) = outbox[index] {
-        if kind == "patch", let last = workout.actions.indices.last, workout.actions[last].kind == "patch", workout.actions[last].setId == set?.id {
+        if !syncing, kind == "patch", let last = workout.actions.indices.last, workout.actions[last].kind == "patch", workout.actions[last].setId == set?.id {
           workout.actions[last] = action
         } else {
           workout.actions.append(action)
         }
         workout.session = self.session ?? session
+        if kind == "finish" { workout.session.completedAt = action.recordedAt }
         outbox[index] = .local(workout)
       }
     }
@@ -1383,7 +1394,12 @@ final class AppModel: ObservableObject {
 
   private func replaceLocal(_ workout: LocalWorkout) {
     guard let index = outbox.firstIndex(where: { $0.id == workout.id }) else { return }
-    outbox[index] = .local(workout)
+    // Replay awaits the network. Preserve any actions added while it was suspended.
+    guard case .local(var latest) = outbox[index] else { return }
+    latest.serverSessionId = workout.serverSessionId
+    latest.idMap = workout.idMap
+    latest.applied = workout.applied
+    outbox[index] = .local(latest)
     saveOutbox()
   }
 
