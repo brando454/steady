@@ -1,0 +1,44 @@
+name: Reliability
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: steady_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d steady_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/steady_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Initialize the disposable test database
+        run: |
+          node --import tsx --input-type=module <<'JS'
+          import { migrate } from "./src/server/schema.ts";
+          import { seedIfEmpty } from "./src/server/seed.ts";
+          import { pool } from "./src/server/db.ts";
+          try {
+            await migrate();
+            await seedIfEmpty();
+          } finally { await pool.end(); }
+          JS
+      - run: node --import tsx --test --test-concurrency=1 tests/*.test.ts
+      - run: npm run typecheck
+        if: success() || failure()
+      - run: npm run build
+        if: success() || failure()
