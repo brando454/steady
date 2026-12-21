@@ -142,7 +142,7 @@ test("MCP discovery, OAuth, meals, and isolation", async () => {
     const access = exchanged.body.access_token as string;
     const listed = await mcp(server.base, access, "tools/list");
     const names = ((listed.body.result as { tools: Array<{ name: string }> }).tools).map((item) => item.name);
-    assert.deepEqual(names, ["log_meal", "edit_meal", "delete_meal", "list_meals", "get_totals"]);
+    assert.deepEqual(names, ["log_meal", "edit_meal", "delete_meal", "list_meals", "get_totals", "get_targets"]);
 
     const admin = await json(
       await fetch(`${server.base}/api/abbl/v1/auth/redeem`, {
@@ -289,6 +289,17 @@ test("deleted meals stay out of totals and purge after 30 days", async () => {
       await fetch(`${server.base}/api/abbl/v1/tokens`, { method: "POST", headers: auth, body: JSON.stringify({ name: "Phone" }) }),
     );
     const token = (created.body.token as { token: string }).token;
+    for (const [time, fiber] of [["08:00", null], ["12:00", 4], ["18:00", 3]] as const) {
+      const result = await tool(server.base, token, "log_meal", {
+        date: "2026-11-13", time, totals: { kcal: 50, protein_g: 1, carbs_g: 7, fat_g: 2, fiber_g: fiber },
+      });
+      assert.equal(result.result.isError, false);
+    }
+    const range = await tool(server.base, token, "get_totals", { date: "2026-11-13" });
+    const summary = range.result.structuredContent as { days: { totals: unknown }[]; totals: { fiber_g: number; fiber_unknown: boolean } };
+    assert.equal(summary.totals.fiber_g, 7);
+    assert.equal(summary.totals.fiber_unknown, true);
+    assert.deepEqual(summary.days[0].totals, summary.totals);
     const logged = await tool(server.base, token, "log_meal", {
       date: "2026-11-14",
       meal: "snack",

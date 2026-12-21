@@ -205,3 +205,7 @@ Tools: `log_meal`, `edit_meal`, `delete_meal`, `list_meals`, `get_totals`, `get_
 Each signed-in user is limited to 60 MCP requests a minute. Rejected sign-ins are limited to 30 a minute per IP. A write (`log_meal`, `edit_meal`, `delete_meal`) adds an audit row with the user, action, meal id, and client name. The meal name and note are not in that row.
 
 Set `ABBL_PUBLIC_URL` to the public origin, such as `https://steady.example.com`, when the request host is not the URL clients use. If it is unset, the server uses the forwarded protocol and host. This value is not a secret. The API does not write to Loop, Nightscout, or HealthKit.
+
+### Retrying meal creation
+
+The phone may include a UUID `requestId` in POST /meals. Generate it once per intentional log and reuse it only to retry the same request. A retry returns the current meal for that account, without replacing its items. A soft-deleted meal returns 409. The guarantee ends when the row is permanently purged. Omitting the key creates a fresh meal.

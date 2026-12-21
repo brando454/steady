@@ -228,7 +228,7 @@ export function createApp(passcode: string) {
     const dayId = typeof req.body?.dayId === "string" ? req.body.dayId : "";
     if (!dayId) throw new HttpError(400, "Pick a day");
     const place = req.body?.place === "home" ? "home" : "gym";
-    res.json(await startSession(dayId, place));
+    res.json(await startSession(dayId, place, req.body ?? {}));
   }));
   app.post("/api/sessions/:id/place", asyncRoute(async (req, res) => res.json(await setSessionPlace(req.params.id, req.body?.place))));
   app.post("/api/sessions/:id/back", asyncRoute(async (req, res) => {
@@ -246,7 +246,7 @@ export function createApp(passcode: string) {
     if (!session) throw new HttpError(404, "Workout not found");
     res.json(session);
   }));
-  app.post("/api/sessions/:id/finish", asyncRoute(async (req, res) => res.json(await finishSession(req.params.id))));
+  app.post("/api/sessions/:id/finish", asyncRoute(async (req, res) => res.json(await finishSession(req.params.id, req.body?.completedAt))));
   app.delete("/api/sessions/:id", asyncRoute(async (req, res) => {
     await discardSession(req.params.id);
     res.json({ ok: true });

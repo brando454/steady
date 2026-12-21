@@ -30,6 +30,11 @@ enum APIError: LocalizedError {
 final class APIClient {
   let root = "https://steady-re7n.onrender.com"
   var token: String?
+  private let transport: URLSession
+
+  init(transport: URLSession = .shared) {
+    self.transport = transport
+  }
 
   func login(passcode: String) async throws -> String {
     let response: LoginResponse = try await send("POST", "/api/auth/login", body: ["passcode": AnyEncodable(passcode)], auth: false)
@@ -49,8 +54,11 @@ final class APIClient {
   func settings() async throws -> Settings { try await send("GET", "/api/settings") }
   func saveSettings(_ body: [String: AnyEncodable]) async throws -> Settings { try await send("PUT", "/api/settings", body: body) }
   func clearSamples() async throws { let _: OkResponse = try await send("POST", "/api/samples/clear") }
-  func startSession(dayId: String, place: String = "gym") async throws -> WorkoutSession {
-    try await send("POST", "/api/sessions", body: ["dayId": AnyEncodable(dayId), "place": AnyEncodable(place)])
+  func startSession(dayId: String, place: String = "gym", startedAt: String? = nil, requestId: UUID? = nil) async throws -> WorkoutSession {
+    var body = ["dayId": AnyEncodable(dayId), "place": AnyEncodable(place)]
+    if let startedAt { body["startedAt"] = AnyEncodable(startedAt) }
+    if let requestId { body["requestId"] = AnyEncodable(requestId.uuidString) }
+    return try await send("POST", "/api/sessions", body: body)
   }
   func setPlace(_ id: String, place: String) async throws -> WorkoutSession {
     try await send("POST", "/api/sessions/\(enc(id))/place", body: ["place": AnyEncodable(place)])
@@ -107,7 +115,9 @@ final class APIClient {
     try await send("POST", "/api/quick", body: ["place": AnyEncodable(place), "backHurting": AnyEncodable(backHurting)])
   }
   func session(_ id: String) async throws -> WorkoutSession { try await send("GET", "/api/sessions/\(enc(id))") }
-  func finish(_ id: String) async throws -> WorkoutSession { try await send("POST", "/api/sessions/\(enc(id))/finish") }
+  func finish(_ id: String, completedAt: String? = nil) async throws -> WorkoutSession {
+    try await send("POST", "/api/sessions/\(enc(id))/finish", body: completedAt.map { ["completedAt": AnyEncodable($0)] })
+  }
   func discard(_ id: String) async throws { let _: OkResponse = try await send("DELETE", "/api/sessions/\(enc(id))") }
   func swap(_ id: String, body: [String: AnyEncodable]) async throws -> WorkoutSession {
     try await send("POST", "/api/sessions/\(enc(id))/swap", body: body)
@@ -223,7 +233,7 @@ final class APIClient {
     let data: Data
     let response: URLResponse
     do {
-      (data, response) = try await URLSession.shared.data(for: request)
+      (data, response) = try await transport.data(for: request)
     } catch {
       if APIError.isOffline(error) { throw APIError.offline }
       throw error

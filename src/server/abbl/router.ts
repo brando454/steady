@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { replayId } from "../replay";
 import { Router } from "express";
 import { rateLimit } from "../auth";
 import { HttpError, cleanText } from "../util";
@@ -355,7 +356,8 @@ export function createAbblRouter(deps: AbblDeps): Router {
       const user = await requireUser(store, req.get("authorization"));
       const meta = readMealMeta(req.body ?? {}, now());
       const items = await itemsFromMealBody(store, user.id, req.body ?? {});
-      const meal = await store.insertMeal(user.id, { ...meta, deletedAt: null, items });
+      const id = replayId("meal:" + user.id, req.body?.requestId);
+      const meal = await store.insertMeal(user.id, { ...meta, deletedAt: null, items }, id);
       res.status(201).json({ meal: presentMeal(meal) });
     }),
   );

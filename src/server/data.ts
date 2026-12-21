@@ -1,3 +1,4 @@
+import { recordedAt, replayId } from "./replay";
 import { randomUUID } from "crypto";
 import { aiConfigured } from "./ai";
 import { pool, rows, tx, type Queryable } from "./db";
@@ -1032,20 +1033,33 @@ async function recomputePrs(client: Queryable, exerciseId: string): Promise<void
   }
 }
 
-export async function startSession(dayId: string, place: "gym" | "home" = "gym"): Promise<SessionDTO> {
-  const weekStart = weekStartCivil(civilDate(new Date()));
+export async function startSession(dayId: string, place: "gym" | "home" = "gym", replay: Record<string, unknown> = {}): Promise<SessionDTO> {
+  const startedAt = recordedAt(replay.startedAt);
+  const weekStart = weekStartCivil(civilDate(startedAt));
+  const localId = replayId("workout", replay.requestId);
   const id = await tx(async (client) => {
-    const existing = await rows<{ id: string }>(
-      client,
-      `SELECT id FROM sessions
-       WHERE day_id = $1 AND week_start = $2 AND completed_at IS NULL AND deleted_at IS NULL
-       ORDER BY started_at DESC LIMIT 1`,
-      [dayId, weekStart],
-    );
-    if (existing[0]) {
-      await applySessionPlace(client, existing[0].id, place);
-      await applyAcceptedCatchups(client, existing[0].id, dayId, weekStart);
-      return existing[0].id;
+    if (localId) {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [localId]);
+      const [prior] = await rows<{ day_id: string; deleted_at: unknown }>(client,
+        "SELECT day_id, deleted_at FROM sessions WHERE id = $1", [localId]);
+      if (prior) {
+        if (prior.deleted_at || prior.day_id !== dayId) throw new HttpError(409, "Workout replay conflict");
+        return localId;
+      }
+    }
+    if (!localId) {
+      const existing = await rows<{ id: string }>(
+        client,
+        `SELECT id FROM sessions
+         WHERE day_id = $1 AND week_start = $2 AND completed_at IS NULL AND deleted_at IS NULL
+         ORDER BY started_at DESC LIMIT 1`,
+        [dayId, weekStart],
+      );
+      if (existing[0]) {
+        await applySessionPlace(client, existing[0].id, place);
+        await applyAcceptedCatchups(client, existing[0].id, dayId, weekStart);
+        return existing[0].id;
+      }
     }
     const day = await rows<{ name: string }>(client, "SELECT name FROM program_days WHERE id = $1", [dayId]);
     if (!day[0]) throw new HttpError(404, "That day isn't in the program");
@@ -1054,13 +1068,13 @@ export async function startSession(dayId: string, place: "gym" | "home" = "gym")
       `${SLOT_SQL} WHERE pe.day_id = $1 ORDER BY pe.sort_order`,
       [dayId],
     );
-    const sessionId = randomUUID();
+    const sessionId = localId ?? randomUUID();
     const lighter = await lighterWeek(weekStart, client);
     const history = await loggedSets(client, slots.map((slot) => slot.exercise_id));
     const stamped = stampHistory(history);
     await client.query(
-      "INSERT INTO sessions (id, day_id, name, started_at, week_start, sample, place) VALUES ($1, $2, $3, now(), $4, false, 'gym')",
-      [sessionId, dayId, day[0].name, weekStart],
+      "INSERT INTO sessions (id, day_id, name, started_at, week_start, sample, place) VALUES ($1, $2, $3, $5, $4, false, 'gym')",
+      [sessionId, dayId, day[0].name, weekStart, startedAt],
     );
     for (const slot of slots) {
       const sxId = randomUUID();
@@ -1336,10 +1350,10 @@ export async function logSet(setId: string, body: Record<string, unknown>): Prom
       if (minutes <= 0) throw new HttpError(400, "Enter the minutes");
       const note = cleanText(typeof body.note === "string" ? body.note : "", "Note", 2000, false);
       await client.query(
-        `UPDATE sets SET duration_sec = $1, note = $2, exercise_id = $3, logged_at = now(), is_pr = false, pr_kind = NULL,
+        `UPDATE sets SET duration_sec = $1, note = $2, exercise_id = $3, logged_at = $6, is_pr = false, pr_kind = NULL,
          place = (SELECT place FROM sessions WHERE id = $4)
          WHERE id = $5`,
-        [Math.round(minutes * 60), note || null, set.exercise_id, set.session_id, setId],
+        [Math.round(minutes * 60), note || null, set.exercise_id, set.session_id, setId, recordedAt(body.loggedAt)],
       );
     } else {
       const weight = optionalNumber(body.weightLb, "Weight", 2000);
@@ -1347,10 +1361,10 @@ export async function logSet(setId: string, body: Record<string, unknown>): Prom
       if (weight == null) throw new HttpError(400, "Enter the weight");
       if (reps <= 0) throw new HttpError(400, "Enter the reps");
       await client.query(
-        `UPDATE sets SET weight_lb = $1, reps = $2, exercise_id = $3, logged_at = now(),
+        `UPDATE sets SET weight_lb = $1, reps = $2, exercise_id = $3, logged_at = $6,
          place = (SELECT place FROM sessions WHERE id = $4)
          WHERE id = $5`,
-        [weight, reps, set.exercise_id, set.session_id, setId],
+        [weight, reps, set.exercise_id, set.session_id, setId, recordedAt(body.loggedAt)],
       );
       await recomputePrs(client, set.exercise_id);
     }
@@ -1395,10 +1409,10 @@ export async function logRound(sessionId: string, body: Record<string, unknown>)
       if (weight == null) throw new HttpError(400, "Enter the weight");
       if (reps <= 0) throw new HttpError(400, "Enter the reps");
       await client.query(
-        `UPDATE sets SET weight_lb = $1, reps = $2, exercise_id = $3, logged_at = now(),
+        `UPDATE sets SET weight_lb = $1, reps = $2, exercise_id = $3, logged_at = $6,
          place = (SELECT place FROM sessions WHERE id = $4)
          WHERE id = $5`,
-        [weight, reps, set.exercise_id, set.session_id, setId],
+        [weight, reps, set.exercise_id, set.session_id, setId, recordedAt(body.loggedAt)],
       );
       exerciseIds.add(set.exercise_id);
     }
@@ -2456,7 +2470,7 @@ export async function unskipExercise(sessionId: string, sxId: string, pair: bool
   return requireSession(sessionId);
 }
 
-export async function finishSession(id: string): Promise<SessionDTO> {
+export async function finishSession(id: string, completedAt?: unknown): Promise<SessionDTO> {
   await tx(async (client) => {
     const logged = await rows<{ n: number }>(
       client,
@@ -2475,7 +2489,7 @@ export async function finishSession(id: string): Promise<SessionDTO> {
     if (Number(logged[0]?.n ?? 0) < 1 && Number(touched[0]?.n ?? 0) < 1) {
       throw new HttpError(400, "Log a set before finishing");
     }
-    const updated = await client.query("UPDATE sessions SET completed_at = now() WHERE id = $1 AND completed_at IS NULL AND deleted_at IS NULL", [id]);
+    const updated = await client.query("UPDATE sessions SET completed_at = GREATEST(started_at, $2::timestamptz) WHERE id = $1 AND completed_at IS NULL AND deleted_at IS NULL", [id, recordedAt(completedAt)]);
     if (updated.rowCount === 0) {
       const exists = await rows<{ id: string }>(client, "SELECT id FROM sessions WHERE id = $1 AND deleted_at IS NULL", [id]);
       if (!exists[0]) throw new HttpError(404, "Workout not found");
