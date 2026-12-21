@@ -69,7 +69,8 @@ export async function seedIfEmpty(): Promise<void> {
     for (const [exerciseId, subs] of Object.entries(SUBSTITUTES)) {
       for (let index = 0; index < subs.length; index += 1) {
         await client.query(
-          "INSERT INTO exercise_substitutes (exercise_id, substitute_id, sort_order) VALUES ($1,$2,$3)",
+          `INSERT INTO exercise_substitutes (exercise_id, substitute_id, sort_order)
+           VALUES ($1,$2,$3) ON CONFLICT (exercise_id, substitute_id) DO NOTHING`,
           [exerciseId, subs[index], index],
         );
       }
