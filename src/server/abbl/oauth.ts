@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import express, { Router, type Request, type Response } from "express";
 import { rateLimit } from "../auth";
 import { authorizationServerMetadata, escapeHtml, pkceEqual, pkceS256, protectedResourceMetadata, publicOrigin, redirectAllowed } from "../oauth-http";
@@ -17,29 +17,61 @@ export type OauthDeps = {
 
 export { publicOrigin, redirectAllowed };
 
-export function mcpResource(origin: string): string {
-  return `${origin}/api/abbl/mcp`;
+const READ_ONLY_CLIENT_PREFIX = "abbl_ro_client_";
+
+export function isReadOnlyClient(clientId: string | null): boolean {
+  return clientId?.startsWith(READ_ONLY_CLIENT_PREFIX) ?? false;
 }
 
-export function oauthMetadata(req: Request): { resource: Record<string, unknown>; authorization: Record<string, unknown> } {
+// Use a binary domain separator that cannot be represented by a UTF-8 string.
+// Even an older deployment hashing arbitrary bearer strings cannot look up
+// these credentials as full-access credentials after a rollback.
+export function scopedTokenHash(secret: string, readOnly: boolean): string {
+  return readOnly
+    ? createHash("sha256").update(Buffer.from([0xff])).update("abbl-meals-read-v1\0").update(secret).digest("hex")
+    : tokenHash(secret);
+}
+
+export function mcpResource(origin: string, readOnly = false): string {
+  return `${origin}/api/abbl/${readOnly ? "mcp-readonly" : "mcp"}`;
+}
+
+function scopeFor(readOnly: boolean) {
+  return readOnly ? "meals.read" : "meals";
+}
+
+function oauthPath(origin: string, readOnly: boolean) {
+  return `${origin}/api/abbl/${readOnly ? "oauth-readonly" : "oauth"}`;
+}
+
+export function oauthMetadata(req: Request, readOnly = false): { resource: Record<string, unknown>; authorization: Record<string, unknown> } {
   const origin = publicOrigin(req);
-  const resource = mcpResource(origin);
+  const resource = mcpResource(origin, readOnly);
+  const path = oauthPath(origin, readOnly);
+  const issuer = readOnly ? path : origin;
+  const scope = scopeFor(readOnly);
   return {
-    resource: protectedResourceMetadata(resource, origin, "meals"),
-    authorization: authorizationServerMetadata(origin, {
-      authorize: `${origin}/api/abbl/oauth/authorize`,
-      token: `${origin}/api/abbl/oauth/token`,
-      register: `${origin}/api/abbl/oauth/register`,
-      scope: "meals",
+    resource: protectedResourceMetadata(resource, issuer, scope),
+    authorization: authorizationServerMetadata(issuer, {
+      authorize: `${path}/authorize`,
+      token: `${path}/token`,
+      register: `${path}/register`,
+      scope,
     }),
   };
+}
+
+function readOnlyRedirectAllowed(uri: string): boolean {
+  if (!redirectAllowed(uri)) return false;
+  const url = new URL(uri);
+  return !url.hash && (url.protocol === "https:" || url.protocol === "http:");
 }
 
 function field(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function authorizePage(fields: Record<string, string>, message: string): string {
+function authorizePage(fields: Record<string, string>, message: string, readOnly = false): string {
   const hidden = ["client_id", "redirect_uri", "state", "code_challenge", "code_challenge_method", "resource", "scope"]
     .map((name) => `<input type="hidden" name="${name}" value="${escapeHtml(fields[name] ?? "")}">`)
     .join("");
@@ -47,18 +79,18 @@ function authorizePage(fields: Record<string, string>, message: string): string 
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in to abbl</title>
 <style>body{font-family:system-ui,sans-serif;background:#f6f4ef;color:#1c1915;margin:0}main{max-width:24rem;margin:4rem auto;padding:1.5rem}label,button,input{display:block;width:100%}input,button{font:inherit;padding:.7rem;margin:.4rem 0 1rem}button{background:#1c1915;color:#fff;border:0}p{color:#6b6258}</style>
 </head><body><main><h1>Sign in to abbl</h1><p>${escapeHtml(message)}</p>
-<form method="post"><label for="code">Invite code</label><input id="code" name="code" autocomplete="one-time-code" required>${hidden}
-<button type="submit">Continue</button></form></main></body></html>`;
+<form method="post"><label for="code">${readOnly ? "Personal access token" : "Invite code"}</label><input id="code" name="code" ${readOnly ? 'type="password" autocomplete="off" spellcheck="false" autocapitalize="off"' : 'autocomplete="one-time-code"'} required>${hidden}
+<button type="submit">${readOnly ? "Authorize read-only access" : "Continue"}</button></form></main></body></html>`;
 }
 
-async function issueTokens(store: AbblStore, userId: string, client: OauthClient, connectionId: string, now: Date) {
-  const access = newPrefixedToken("abbl_at");
-  const refresh = newPrefixedToken("abbl_rt");
+async function issueTokens(store: AbblStore, userId: string, client: OauthClient, connectionId: string, now: Date, readOnly: boolean) {
+  const access = newPrefixedToken(readOnly ? "abbl_ro_at" : "abbl_at");
+  const refresh = newPrefixedToken(readOnly ? "abbl_ro_rt" : "abbl_rt");
   const createdAt = now.toISOString();
   await store.saveApiToken({
     id: randomUUID(),
     userId,
-    tokenHash: tokenHash(access),
+    tokenHash: scopedTokenHash(access, readOnly),
     kind: "oauth",
     name: client.name,
     clientId: client.id,
@@ -69,33 +101,42 @@ async function issueTokens(store: AbblStore, userId: string, client: OauthClient
     revokedAt: null,
   });
   await store.saveRefreshToken({
-    tokenHash: tokenHash(refresh),
+    tokenHash: scopedTokenHash(refresh, readOnly),
     userId,
     clientId: client.id,
     connectionId,
     expiresAt: new Date(now.getTime() + REFRESH_MS).toISOString(),
   });
-  return { access_token: access, token_type: "Bearer" as const, expires_in: ACCESS_SECONDS, refresh_token: refresh, scope: "meals" };
+  return { access_token: access, token_type: "Bearer" as const, expires_in: ACCESS_SECONDS, refresh_token: refresh, scope: scopeFor(readOnly) };
 }
 
-export function createOauthRouter(deps: OauthDeps): Router {
+export function createOauthRouter(deps: OauthDeps, readOnly = false): Router {
   const store = deps.store;
   const now = deps.now ?? (() => new Date());
   const router = Router();
   router.use(express.urlencoded({ extended: false }));
+  if (readOnly) {
+    router.use((_req, res, next) => {
+      res.set("Cache-Control", "no-store");
+      res.set("Referrer-Policy", "no-referrer");
+      res.set("X-Frame-Options", "DENY");
+      next();
+    });
+  }
 
   router.post("/register", (req, res, next) => {
     void (async () => {
       const name = typeof req.body?.client_name === "string" ? req.body.client_name.trim() : "";
       const redirects = Array.isArray(req.body?.redirect_uris) ? req.body.redirect_uris : [];
       if (!name || name.length > 80) throw new HttpError(400, "client_name looks off");
-      if (redirects.length < 1 || redirects.length > 8 || redirects.some((uri: unknown) => typeof uri !== "string" || !redirectAllowed(uri))) {
+      if (redirects.length < 1 || redirects.length > 8 || redirects.some((uri: unknown) => typeof uri !== "string" || !(readOnly ? readOnlyRedirectAllowed(uri) : redirectAllowed(uri)))) {
         throw new HttpError(400, "redirect_uris looks off");
       }
+      if (readOnly && req.body?.scope != null && req.body.scope !== scopeFor(true)) throw new HttpError(400, "Only meals.read is supported");
       const authMethod = req.body?.token_endpoint_auth_method;
       if (authMethod != null && authMethod !== "none") throw new HttpError(400, "Public clients only");
       const client: OauthClient = {
-        id: `abbl_client_${randomUUID()}`,
+        id: `${readOnly ? READ_ONLY_CLIENT_PREFIX : "abbl_client_"}${randomUUID()}`,
         name,
         redirectUris: redirects.map((uri: string) => uri),
         createdAt: now().toISOString(),
@@ -113,17 +154,35 @@ export function createOauthRouter(deps: OauthDeps): Router {
     })().catch(next);
   });
 
-  router.get("/authorize", (req, res) => {
-    const fields = {
-      client_id: field(req.query.client_id),
-      redirect_uri: field(req.query.redirect_uri),
-      state: field(req.query.state),
-      code_challenge: field(req.query.code_challenge),
-      code_challenge_method: field(req.query.code_challenge_method),
-      resource: field(req.query.resource),
-      scope: field(req.query.scope),
-    };
-    res.type("html").send(authorizePage(fields, "Enter the invite code for your abbl account."));
+  router.get("/authorize", (req, res, next) => {
+    void (async () => {
+      const fields = {
+        client_id: field(req.query.client_id),
+        redirect_uri: field(req.query.redirect_uri),
+        state: field(req.query.state),
+        code_challenge: field(req.query.code_challenge),
+        code_challenge_method: field(req.query.code_challenge_method),
+        resource: field(req.query.resource),
+        scope: field(req.query.scope),
+      };
+      if (!readOnly) {
+        res.type("html").send(authorizePage(fields, "Enter the invite code for your abbl account."));
+        return;
+      }
+      const client = await store.oauthClient(fields.client_id);
+      if (!client || !isReadOnlyClient(client.id) || !client.redirectUris.includes(fields.redirect_uri)) {
+        res.status(400).type("html").send("This read-only app is not registered.");
+        return;
+      }
+      if (!fields.state || fields.state.length > 200 || fields.code_challenge_method !== "S256" ||
+          !/^[A-Za-z0-9_-]{43,128}$/.test(fields.code_challenge) ||
+          (fields.scope && fields.scope !== scopeFor(true)) ||
+          (fields.resource && fields.resource !== mcpResource(publicOrigin(req), true))) {
+        res.status(400).type("html").send("Invalid read-only authorization request.");
+        return;
+      }
+      res.type("html").send(authorizePage(fields, `Authorize ${client.name} (${new URL(fields.redirect_uri).origin}) to read your own meals, nutrition totals and targets. Create a personal access token in abbl (Me → Connected tools) and enter it here. This connection cannot modify your nutrition data.`, true));
+    })().catch(next);
   });
 
   router.post("/authorize", (req, res, next) => {
@@ -138,29 +197,36 @@ export function createOauthRouter(deps: OauthDeps): Router {
         scope: field(req.body?.scope),
       };
       const fail = (message: string) => {
-        res.status(400).type("html").send(authorizePage(fields, message));
+        res.status(400).type("html").send(authorizePage(fields, message, readOnly));
       };
       const client = await store.oauthClient(fields.client_id);
-      if (!client || !client.redirectUris.includes(fields.redirect_uri)) return fail("This app is not registered.");
+      if (!client || isReadOnlyClient(client.id) !== readOnly || !client.redirectUris.includes(fields.redirect_uri)) return fail("This app is not registered.");
       if (!fields.state || fields.state.length > 200) return fail("The sign-in request is missing state.");
       if (fields.code_challenge_method !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(fields.code_challenge)) {
         return fail("This app must use PKCE S256.");
       }
-      const resource = mcpResource(publicOrigin(req));
+      const resource = mcpResource(publicOrigin(req), readOnly);
       if (fields.resource && fields.resource !== resource) return fail("This app asked for the wrong resource.");
-      if (fields.scope && fields.scope !== "meals") return fail("The only scope is meals.");
+      if (fields.scope && fields.scope !== scopeFor(readOnly)) return fail(`The only scope is ${scopeFor(readOnly)}.`);
       const ip = req.ip || "unknown";
-      if (!rateLimit(`abbl-oauth:${ip}`, 8, 15 * 60 * 1000, now().getTime())) return fail("Too many tries. Wait a few minutes.");
+      if (!rateLimit(`abbl-oauth${readOnly ? "-readonly" : ""}:${ip}`, 8, 15 * 60 * 1000, now().getTime())) return fail("Too many tries. Wait a few minutes.");
       let user;
-      try {
-        user = await userFromCode(store, field(req.body?.code), readPersonName(req.body?.name, false), now());
-      } catch (error) {
-        if (error instanceof HttpError) return fail("That code is not valid.");
-        throw error;
+      if (readOnly) {
+        const credential = field(req.body?.code).trim();
+        const pat = /^abbl_pat_[A-Za-z0-9_-]{43}$/.test(credential) ? await store.apiTokenForHash(tokenHash(credential), now()) : null;
+        user = pat?.kind === "pat" && pat.clientId === null ? await store.userById(pat.userId) : null;
+        if (!user || user.disabled) return fail("That personal access token is not valid.");
+      } else {
+        try {
+          user = await userFromCode(store, field(req.body?.code), readPersonName(req.body?.name, false), now());
+        } catch (error) {
+          if (error instanceof HttpError) return fail("That code is not valid.");
+          throw error;
+        }
       }
-      const plain = newPrefixedToken("abbl_ac");
+      const plain = newPrefixedToken(readOnly ? "abbl_ro_ac" : "abbl_ac");
       await store.saveAuthCode({
-        codeHash: tokenHash(plain),
+        codeHash: scopedTokenHash(plain, readOnly),
         clientId: client.id,
         userId: user.id,
         redirectUri: fields.redirect_uri,
@@ -178,28 +244,41 @@ export function createOauthRouter(deps: OauthDeps): Router {
     void (async () => {
       res.set("Cache-Control", "no-store");
       const client = await store.oauthClient(field(req.body?.client_id));
-      if (!client) {
+      if (!client || isReadOnlyClient(client.id) !== readOnly) {
         res.status(400).json({ error: "invalid_client" });
+        return;
+      }
+      if (readOnly && ((req.body?.scope && req.body.scope !== scopeFor(true)) ||
+          (req.body?.resource && req.body.resource !== mcpResource(publicOrigin(req), true)))) {
+        res.status(400).json({ error: "invalid_scope" });
         return;
       }
       const grant = field(req.body?.grant_type);
       if (grant === "authorization_code") {
         const clock = now();
-        const code = await store.peekAuthCode(tokenHash(field(req.body?.code)), clock);
+        const codeHash = scopedTokenHash(field(req.body?.code), readOnly);
+        const code = await store.peekAuthCode(codeHash, clock);
         const verifier = field(req.body?.code_verifier);
         const redirect = field(req.body?.redirect_uri);
         const matches = code && code.clientId === client.id && code.redirectUri === redirect && /^[A-Za-z0-9._~-]{43,128}$/.test(verifier) && pkceEqual(pkceS256(verifier), code.codeChallenge);
-        if (!code || !matches || !(await store.takeAuthCode(tokenHash(field(req.body?.code)), clock))) {
+        if (!code || !matches || !(await store.takeAuthCode(codeHash, clock))) {
           res.status(400).json({ error: "invalid_grant" });
           return;
         }
+        if (readOnly) {
+          const user = await store.userById(code.userId);
+          if (!user || user.disabled) {
+            res.status(400).json({ error: "invalid_grant" });
+            return;
+          }
+        }
         const connectionId = randomUUID();
         await store.saveConnection({ id: connectionId, userId: code.userId, clientId: client.id, name: client.name, createdAt: now().toISOString(), revokedAt: null });
-        res.json(await issueTokens(store, code.userId, client, connectionId, now()));
+        res.json(await issueTokens(store, code.userId, client, connectionId, now(), readOnly));
         return;
       }
       if (grant === "refresh_token") {
-        const current = await store.takeRefreshToken(tokenHash(field(req.body?.refresh_token)), now());
+        const current = await store.takeRefreshToken(scopedTokenHash(field(req.body?.refresh_token), readOnly), now());
         if (!current || current.clientId !== client.id) {
           res.status(400).json({ error: "invalid_grant" });
           return;
@@ -210,7 +289,7 @@ export function createOauthRouter(deps: OauthDeps): Router {
           return;
         }
         await store.revokeAccessForConnection(user.id, current.connectionId);
-        res.json(await issueTokens(store, user.id, client, current.connectionId, now()));
+        res.json(await issueTokens(store, user.id, client, current.connectionId, now(), readOnly));
         return;
       }
       res.status(400).json({ error: "unsupported_grant_type" });
@@ -220,7 +299,7 @@ export function createOauthRouter(deps: OauthDeps): Router {
   return router;
 }
 
-export function sendOauthMetadata(req: Request, res: Response, kind: "resource" | "authorization"): void {
-  const metadata = oauthMetadata(req);
+export function sendOauthMetadata(req: Request, res: Response, kind: "resource" | "authorization", readOnly = false): void {
+  const metadata = oauthMetadata(req, readOnly);
   res.json(kind === "resource" ? metadata.resource : metadata.authorization);
 }

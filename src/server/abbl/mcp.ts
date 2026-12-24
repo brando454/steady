@@ -2,9 +2,9 @@ import { Router, type Request, type Response } from "express";
 import { rateLimit } from "../auth";
 import { HttpError } from "../util";
 import { readIngredient, readNutrients, totalNutrients, type Ingredient } from "./nutrients";
-import { publicOrigin } from "./oauth";
+import { isReadOnlyClient, publicOrigin, scopedTokenHash } from "./oauth";
 import type { AbblStore, AbblUser, McpAudit } from "./records";
-import { presentMeal, readLoggedDate, readMealMeta, tokenHash } from "./service";
+import { presentMeal, readLoggedDate, readMealMeta } from "./service";
 
 const PROTOCOL = "2025-03-26";
 const SUPPORTED = new Set(["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]);
@@ -81,6 +81,12 @@ const TOOLS = [
   },
 ];
 
+const READ_ONLY_NAMES = new Set(["list_meals", "get_totals", "get_targets"]);
+const READ_ONLY_TOOLS = TOOLS.filter((tool) => READ_ONLY_NAMES.has(tool.name)).map((tool) => ({
+  ...tool,
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+}));
+
 function sendRpc(req: Request, res: Response, body: unknown, status = 200) {
   const accept = req.get("accept") ?? "";
   if (accept.includes("text/event-stream") && !accept.includes("application/json")) {
@@ -123,8 +129,11 @@ async function audit(store: AbblStore, event: Omit<McpAudit, "id" | "createdAt">
   await store.insertAudit(event, now);
 }
 
-async function callTool(store: AbblStore, user: AbblUser, clientName: string, name: string, args: Record<string, unknown>, now: Date) {
-  await store.purgeDeletedMeals(now);
+async function callTool(store: AbblStore, user: AbblUser, clientName: string, name: string, args: Record<string, unknown>, now: Date, readOnly: boolean) {
+  // Fail closed before any operation (including cleanup), even if a client
+  // hand-crafts a tools/call for an undisclosed tool.
+  if (readOnly && !READ_ONLY_NAMES.has(name)) throw new HttpError(403, "This connection is read-only");
+  if (!readOnly) await store.purgeDeletedMeals(now);
   if (name === "log_meal") {
     const meal = await store.insertMeal(user.id, mealFromTool(args, now, clientName));
     await audit(store, { userId: user.id, action: "log_meal", mealId: meal.id, clientName }, now);
@@ -178,7 +187,7 @@ async function callTool(store: AbblStore, user: AbblUser, clientName: string, na
   throw new HttpError(400, "Unknown tool");
 }
 
-export function createMcpRouter(deps: OauthDepsLike): Router {
+export function createMcpRouter(deps: OauthDepsLike, readOnly = false): Router {
   const store = deps.store;
   const now = deps.now ?? (() => new Date());
   const router = Router();
@@ -198,8 +207,9 @@ export function createMcpRouter(deps: OauthDepsLike): Router {
     asyncRoute(async (req, res) => {
       const clock = now();
       const origin = publicOrigin(req);
+      if (readOnly) res.set("Cache-Control", "no-store");
       const unauthorized = () => {
-        res.set("WWW-Authenticate", `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/abbl/mcp"`);
+        res.set("WWW-Authenticate", `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/abbl/${readOnly ? "mcp-readonly" : "mcp"}"`);
         res.status(401).json({ error: "Sign in required" });
       };
       const version = req.get("mcp-protocol-version");
@@ -209,9 +219,9 @@ export function createMcpRouter(deps: OauthDepsLike): Router {
       }
       const match = /^Bearer\s+(\S+)$/i.exec((req.get("authorization") ?? "").trim());
       const secret = match?.[1] ?? "";
-      const api = secret ? await store.apiTokenForHash(tokenHash(secret), clock) : null;
+      const api = secret ? await store.apiTokenForHash(scopedTokenHash(secret, readOnly), clock) : null;
       const user = api ? await store.userById(api.userId) : null;
-      if (!api || !user) {
+      if (!api || !user || isReadOnlyClient(api.clientId) !== readOnly || (readOnly && (api.kind !== "oauth" || user.disabled || !api.connectionId))) {
         if (!rateLimit(`abbl-mcp-ip:${req.ip || "unknown"}`, 30, 60_000, clock.getTime())) {
           res.set("Retry-After", "60");
           res.status(429).json({ error: "Too many requests" });
@@ -248,7 +258,7 @@ export function createMcpRouter(deps: OauthDepsLike): Router {
           result: {
             protocolVersion: requested && SUPPORTED.has(requested) ? requested : protocol,
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: "abbl", version: "1.0.0" },
+            serverInfo: { name: readOnly ? "abbl-readonly" : "abbl", version: "1.0.0" },
           },
         });
         return;
@@ -258,7 +268,7 @@ export function createMcpRouter(deps: OauthDepsLike): Router {
         return;
       }
       if (message.method === "tools/list") {
-        sendRpc(req, res, { jsonrpc: "2.0", id, result: { tools: TOOLS } });
+        sendRpc(req, res, { jsonrpc: "2.0", id, result: { tools: readOnly ? READ_ONLY_TOOLS : TOOLS } });
         return;
       }
       if (message.method === "tools/call") {
@@ -266,7 +276,7 @@ export function createMcpRouter(deps: OauthDepsLike): Router {
         const tool = typeof params.name === "string" ? params.name : "";
         const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? (params.arguments as Record<string, unknown>) : {};
         try {
-          const structured = await callTool(store, user, api.name.slice(0, 80), tool, args, clock);
+          const structured = await callTool(store, user, api.name.slice(0, 80), tool, args, clock, readOnly);
           sendRpc(req, res, {
             jsonrpc: "2.0",
             id,

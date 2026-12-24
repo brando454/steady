@@ -206,6 +206,22 @@ Each signed-in user is limited to 60 MCP requests a minute. Rejected sign-ins ar
 
 Set `ABBL_PUBLIC_URL` to the public origin, such as `https://steady.example.com`, when the request host is not the URL clients use. If it is unset, the server uses the forwarded protocol and host. This value is not a secret. The API does not write to Loop, Nightscout, or HealthKit.
 
+### Read-only MCP (recommended for nutrition analysis)
+
+Use `POST /api/abbl/mcp-readonly` (streamable HTTP) for a strictly read-only nutrition integration. The original MCP endpoint and existing app sessions are unchanged. Register the read-only endpoint as a separate OAuth app, rather than changing an existing full-access connection.
+
+Discovery:
+
+- `GET /.well-known/oauth-protected-resource/api/abbl/mcp-readonly` advertises the resource, the path-based issuer `/api/abbl/oauth-readonly`, and scope `meals.read`.
+- `GET /.well-known/oauth-authorization-server/api/abbl/oauth-readonly` advertises that issuer's registration, authorization and token URLs.
+- `POST /api/abbl/oauth-readonly/register`, `GET/POST /api/abbl/oauth-readonly/authorize`, and `POST /api/abbl/oauth-readonly/token` implement public-client OAuth authorization code + PKCE S256 and rotating refresh tokens.
+
+On the Abbl-hosted authorization page, enter an existing personal access token generated in Me → Connected tools, **not** an invite code. The token is accepted only as proof of identity at that page. Never give the original token directly to a third-party MCP client or paste it into a chat. The client receives a distinct, account-bound OAuth access token and refresh token. Access expires in one hour; refresh tokens rotate and expire in 30 days.
+
+The only discoverable and executable tools are `list_meals`, `get_totals`, and `get_targets`. The server rejects every other tool call before running any meal operations. Reads do not invoke deleted-meal cleanup, alter targets, create meals, or add mutation audit rows. As with existing connections, authentication updates credential last-used metadata. The original full-access endpoint rejects read-only credentials, even after reverting to the previous server version, because read-only access, refresh, and authorization-code hashes use a separate binary hash domain. The read-only route rejects full-access tokens, personal access tokens, and app session tokens.
+
+The connected user can revoke the read-only OAuth connection from the existing Connected tools screen. A new OAuth connection is its own independently revocable grant: revoking the source personal access token alone does not revoke that connection. Disabling the user revokes their credentials. No database schema, app, or network changes are required.
+
 ### Retrying meal creation
 
 The phone may include a UUID `requestId` in POST /meals. Generate it once per intentional log and reuse it only to retry the same request. A retry returns the current meal for that account, without replacing its items. A soft-deleted meal returns 409. The guarantee ends when the row is permanently purged. Omitting the key creates a fresh meal.
