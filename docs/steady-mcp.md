@@ -55,3 +55,7 @@ Each token is limited to 60 MCP requests a minute. Rejected sign-ins are limited
 `STEADY_PUBLIC_URL` is optional and not a secret. Set it to the public origin when discovery should advertise that host. If it is unset, `ABBL_PUBLIC_URL` is used, then the request host.
 
 This API does not write to Loop, Nightscout, or HealthKit.
+
+## Read-only connection
+
+Use `https://steady-re7n.onrender.com/api/steady/mcp-readonly` with OAuth. Discovery advertises the distinct issuer `/api/steady/oauth-readonly` and scope `workouts.read`. Authorize using a personal access token from Steady Connected tools, not the passcode. The source token is never forwarded to the callback; the separately issued grant is revocable in Connected tools. Only list_workouts, get_workout, list_exercises, list_weights, and list_mobility are exposed. Every other tool is denied before any cleanup or business operation; expired deleted records are not purged by this endpoint. Authentication metadata may update. The separate hash namespace prevents read-only grants from working on legacy MCP or after code rollback. No change to the legacy route.

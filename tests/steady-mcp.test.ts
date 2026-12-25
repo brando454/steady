@@ -6,13 +6,14 @@ import express from "express";
 import { signSession } from "../src/server/auth";
 import { attachSteadyPublic, attachSteadyTokens } from "../src/server/steady/mount";
 import { MemoryMobility } from "../src/server/mobility/memory";
-import { MemorySteadyStore } from "../src/server/steady/store";
+import { MemorySteadyStore, tokenHash, type SteadyStore } from "../src/server/steady/store";
 import { HttpError } from "../src/server/util";
 
 const PASSCODE = "steady-test-pass";
 
-function listen(store: MemorySteadyStore, now: () => Date = () => new Date("2026-11-27T18:00:00.000Z")) {
+function listen(store: SteadyStore, now: () => Date = () => new Date("2026-11-27T18:00:00.000Z")) {
   const app = express();
+  app.use((_req, res, next) => { res.setHeader("Content-Security-Policy", "default-src 'self'; form-action 'self'; frame-ancestors 'none'"); next(); });
   app.use(express.json());
   const deps = { store, passcode: PASSCODE, now, mobility: new MemoryMobility() };
   attachSteadyPublic(app, deps);
@@ -59,8 +60,8 @@ function pkce() {
   return { verifier, challenge };
 }
 
-async function mcp(base: string, token: string, method: string, params?: unknown) {
-  const response = await fetch(`${base}/api/steady/mcp`, {
+async function mcp(base: string, token: string, method: string, params?: unknown, readOnly = false) {
+  const response = await fetch(`${base}/api/steady/${readOnly ? "mcp-readonly" : "mcp"}`, {
     method: "POST",
     headers: {
       Authorization: token ? `Bearer ${token}` : "",
@@ -417,4 +418,111 @@ test("Steady MCP reads and edits the mobility plan and logs", async () => {
   } finally {
     await new Promise<void>((done) => server.close(() => done()));
   }
+});
+
+async function exerciseSteadyReadOnly(store: SteadyStore, initialClock: string) {
+  let clock = new Date(initialClock);
+  const now = () => clock;
+  const server = await listen(store, now);
+  const base = server.base, oauth = `${base}/api/steady/oauth-readonly`, endpoint = `${base}/api/steady/mcp-readonly`;
+  const redirect = "https://chatgpt.com/connector/oauth/callback";
+  try {
+    const session = signSession(PASSCODE);
+    const patResult = await json(await fetch(`${base}/api/steady/tokens`, {
+      method: "POST", headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/json" }, body: JSON.stringify({ name: "Read only source fixture" }),
+    }));
+    assert.equal(patResult.status, 201);
+    const pat = (patResult.body.token as { token: string }).token;
+    const resource = await json(await fetch(`${base}/.well-known/oauth-protected-resource/api/steady/mcp-readonly`));
+    assert.deepEqual(resource.body.scopes_supported, ["workouts.read"]);
+    assert.deepEqual(resource.body.authorization_servers, [oauth]);
+    const metadata = await json(await fetch(`${base}/.well-known/oauth-authorization-server/api/steady/oauth-readonly`));
+    assert.equal(metadata.body.issuer, oauth);
+    assert.equal((await mcp(base, pat, "tools/list", undefined, true)).status, 401);
+    assert.equal((await mcp(base, session, "tools/list", undefined, true)).status, 401);
+    const register = (url: string) => fetch(`${url}/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_name: "Steady read-only fixture", redirect_uris: [redirect], token_endpoint_auth_method: "none" }) }).then(json);
+    const reg = await register(oauth), legacy = await register(`${base}/api/steady/oauth`);
+    assert.equal(reg.status, 201);
+    const client = reg.body.client_id as string, legacyClient = legacy.body.client_id as string;
+    const { verifier, challenge } = pkce();
+    const fields = { client_id: client, redirect_uri: redirect, state: "state", code_challenge: challenge, code_challenge_method: "S256", scope: "workouts.read", resource: endpoint };
+    const page = await fetch(`${oauth}/authorize?${new URLSearchParams(fields)}`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-security-policy") ?? "", /form-action 'self' https:\/\/chatgpt\.com;/);
+    assert.match(await page.text(), /Personal access token/);
+    const form = (changes: Record<string, string> = {}, root = oauth) => fetch(`${root}/authorize`, {
+      method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ ...fields, passcode: pat, ...changes }),
+    });
+    assert.equal((await form({ passcode: PASSCODE })).status, 400);
+    assert.equal((await form({ scope: "workouts" })).status, 400);
+    assert.equal((await form({ client_id: legacyClient })).status, 400);
+    assert.equal((await form({}, `${base}/api/steady/oauth`)).status, 400);
+    const signed = await form();
+    assert.equal(signed.status, 303);
+    const callback = new URL(signed.headers.get("location")!);
+    assert.equal(callback.searchParams.get("state"), "state");
+    assert.equal(callback.href.includes(pat), false);
+    const code = callback.searchParams.get("code")!;
+    const tokenAt = (root: string, body: Record<string, string>) => fetch(`${root}/token`, { method: "POST", headers: {"Content-Type":"application/x-www-form-urlencoded"}, body: new URLSearchParams(body) }).then(json);
+    const exchange = { grant_type: "authorization_code", client_id: client, redirect_uri: redirect, code, code_verifier: verifier };
+    assert.equal(await store.peekAuthCode(tokenHash(code), now()), null);
+    assert.equal((await tokenAt(`${base}/api/steady/oauth`, exchange)).status, 400);
+    assert.equal((await tokenAt(oauth, {...exchange, scope: "workouts"})).status, 400);
+    assert.equal((await tokenAt(oauth, {...exchange, code_verifier: "a".repeat(43)})).status, 400);
+    const grant = await tokenAt(oauth, exchange);
+    assert.equal(grant.status, 200);
+    assert.equal(grant.body.scope, "workouts.read");
+    assert.equal((await tokenAt(oauth, exchange)).status, 400);
+    const access = grant.body.access_token as string, refresh = grant.body.refresh_token as string;
+    assert.equal(await store.apiTokenForHash(tokenHash(access), now()), null);
+    assert.equal(await store.takeRefreshToken(tokenHash(refresh), now()), null);
+    assert.equal((await mcp(base, access, "tools/list")).status, 401);
+    assert.equal((await fetch(`${base}/api/steady/connections`, {headers:{Authorization:`Bearer ${access}`}})).status, 401);
+    const list = await mcp(base, access, "tools/list", undefined, true);
+    const allowed = (list.body.result as {tools: {name:string; annotations:{readOnlyHint:boolean}}[]}).tools;
+    assert.deepEqual(allowed.map(t => t.name), ["list_workouts","get_workout","list_exercises","list_weights","list_mobility"]);
+    assert.ok(allowed.every(t => t.annotations.readOnlyHint));
+    const original = await mcp(base, pat, "tools/list");
+    assert.equal(original.status, 200);
+    const originalNames = (original.body.result as {tools: {name:string}[]}).tools.map(t => t.name);
+    const workout = await store.logWorkout({name:"Read-only fixture", date:"2026-10-12", time:"12:00", dayId:null, exercises:[]}, "fixture", now());
+    const deleted = await store.logWorkout({name:"Retained deleted fixture", date:"2026-10-12", time:"13:00", dayId:null, exercises:[]}, "fixture", now());
+    await store.deleteWorkout(deleted.id, new Date("2026-09-01T00:00:00Z"));
+    const call = (name: string, args: Record<string, unknown> = {}) => mcp(base, access, "tools/call", {name, arguments:args}, true);
+    const workouts = await call("list_workouts", {date:"2026-10-12"});
+    const listed = (workouts.body.result as {structuredContent:{workouts:{id:string}[]}}).structuredContent.workouts;
+    assert.ok(listed.some(w => w.id === workout.id));
+    assert.ok(!listed.some(w => w.id === deleted.id));
+    assert.equal((await call("get_workout", {id: workout.id})).status, 200);
+    for (const name of originalNames.filter(n => !allowed.some(x => x.name === n))) {
+      const denied = await call(name, {id: workout.id, date:"2026-10-12"});
+      assert.equal((denied.body.result as {isError:boolean}).isError, true, name);
+      assert.match(JSON.stringify(denied.body.result), /read-only/);
+    }
+    assert.deepEqual(await store.getWorkout(workout.id), workout);
+    assert.ok((await store.listDeletedWorkouts()).some(w => w.id === deleted.id));
+    const args = {grant_type:"refresh_token",client_id:client,refresh_token:refresh};
+    assert.equal((await tokenAt(`${base}/api/steady/oauth`, {...args,client_id:legacyClient})).status, 400);
+    clock = new Date(clock.getTime()+61*60*1000);
+    assert.equal((await mcp(base,access,"tools/list",undefined,true)).status,401);
+    const rotated = await tokenAt(oauth,args);
+    assert.equal(rotated.status,200);
+    assert.equal((await tokenAt(oauth,args)).status,400);
+    const fresh = rotated.body.access_token as string;
+    assert.equal((await mcp(base,fresh,"tools/list",undefined,true)).status,200);
+    const connection = (await store.listCredentials()).connections.find(x=>x.name==="Steady read-only fixture");
+    assert.ok(connection);
+    assert.equal(await store.revokeCredential(connection.id),true);
+    assert.equal((await mcp(base,fresh,"tools/list",undefined,true)).status,401);
+  } finally { await server.close(); }
+}
+
+test("Steady read-only OAuth isolates credentials, blocks all unapproved tools and preserves deleted data (memory)", async () => {
+  const store = new MemorySteadyStore(); seed(store);
+  await exerciseSteadyReadOnly(store, "2026-12-01T18:00:00.000Z");
+});
+test("Steady read-only gates also work on disposable PostgreSQL", {skip:process.env.DATABASE_URL!=="postgres://postgres:test@127.0.0.1:5432/steady_ci"}, async () => {
+  const { pool } = await import("../src/server/db");
+  try { const {PgSteadyStore}=await import("../src/server/steady/pg-store"); await exerciseSteadyReadOnly(new PgSteadyStore(), "2026-12-02T18:00:00.000Z"); }
+  finally { await pool.end(); }
 });
