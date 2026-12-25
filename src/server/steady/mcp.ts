@@ -1,8 +1,8 @@
 import { Router, type Request, type Response } from "express";
 import { rateLimit } from "../auth";
 import { HttpError, cleanText, readDate } from "../util";
-import { steadyOrigin } from "./oauth";
-import { tokenHash, type ExerciseWrite, type GoalsUpdate, type SetWrite, type SteadyStore, type WorkoutWrite } from "./store";
+import { isSteadyReadOnlyClient, steadyScopedHash, steadyOrigin } from "./oauth";
+import { type ExerciseWrite, type GoalsUpdate, type SetWrite, type SteadyStore, type WorkoutWrite } from "./store";
 import type { SteadyDeps } from "./oauth";
 import { civilDate, weekStartCivil } from "../../shared/time";
 import type { MobilityRepo } from "../mobility/repo";
@@ -216,9 +216,13 @@ function goalsUpdate(args: Record<string, unknown>): GoalsUpdate {
   return update;
 }
 
-async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, name: string, args: Record<string, unknown>, now: Date) {
-  await store.purgeDeletedWorkouts(now);
-  await plan.purgeDeleted(now);
+const READ_ONLY_NAMES = new Set(["list_workouts", "get_workout", "list_exercises", "list_weights", "list_mobility"]);
+const READ_ONLY_TOOLS = TOOLS.filter(tool => READ_ONLY_NAMES.has(tool.name)).map(tool => ({
+  ...tool, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+}));
+async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, name: string, args: Record<string, unknown>, now: Date, readOnly: boolean) {
+  if (readOnly && !READ_ONLY_NAMES.has(name)) throw new HttpError(403, "This connection is read-only");
+  if (!readOnly) { await store.purgeDeletedWorkouts(now); await plan.purgeDeleted(now); }
   if (name === "list_exercises") return { exercises: await store.listExercises() };
   if (name === "list_workouts") {
     const range = rangeOf(args);
@@ -502,7 +506,7 @@ async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, 
   throw new HttpError(400, "Unknown tool");
 }
 
-export function createSteadyMcpRouter(deps: SteadyDeps): Router {
+export function createSteadyMcpRouter(deps: SteadyDeps, readOnly = false): Router {
   const store = deps.store;
   const plan = deps.mobility;
   const now = deps.now ?? (() => new Date());
@@ -522,8 +526,9 @@ export function createSteadyMcpRouter(deps: SteadyDeps): Router {
     void (async () => {
       const clock = now();
       const origin = steadyOrigin(req);
+      if (readOnly) res.set("Cache-Control", "no-store");
       const unauthorized = () => {
-        res.set("WWW-Authenticate", `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/steady/mcp"`);
+        res.set("WWW-Authenticate", `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/steady/${readOnly ? "mcp-readonly" : "mcp"}` + `"`);
         res.status(401).json({ error: "Sign in required" });
       };
       const version = req.get("mcp-protocol-version");
@@ -533,8 +538,8 @@ export function createSteadyMcpRouter(deps: SteadyDeps): Router {
       }
       const match = /^Bearer\s+(\S+)$/i.exec((req.get("authorization") ?? "").trim());
       const secret = match?.[1] ?? "";
-      const api = secret ? await store.apiTokenForHash(tokenHash(secret), clock) : null;
-      if (!api) {
+      const api = secret ? await store.apiTokenForHash(steadyScopedHash(secret, readOnly), clock) : null;
+      if (!api || isSteadyReadOnlyClient(api.clientId) !== readOnly || (readOnly && (api.kind !== "oauth" || !api.connectionId))) {
         if (!rateLimit(`steady-mcp-ip:${req.ip || "unknown"}`, 30, 60_000, clock.getTime())) {
           res.set("Retry-After", "60");
           res.status(429).json({ error: "Too many requests" });
@@ -572,7 +577,7 @@ export function createSteadyMcpRouter(deps: SteadyDeps): Router {
           result: {
             protocolVersion: requested && SUPPORTED.has(requested) ? requested : protocol,
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: "steady", version: "1.0.0" },
+            serverInfo: { name: readOnly ? "steady-readonly" : "steady", version: "1.0.0" },
           },
         });
         return;
@@ -582,7 +587,7 @@ export function createSteadyMcpRouter(deps: SteadyDeps): Router {
         return;
       }
       if (message.method === "tools/list") {
-        sendRpc(req, res, { jsonrpc: "2.0", id, result: { tools: TOOLS } });
+        sendRpc(req, res, { jsonrpc: "2.0", id, result: { tools: readOnly ? READ_ONLY_TOOLS : TOOLS } });
         return;
       }
       if (message.method === "tools/call") {
@@ -590,7 +595,7 @@ export function createSteadyMcpRouter(deps: SteadyDeps): Router {
         const tool = typeof params.name === "string" ? params.name : "";
         const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? (params.arguments as Record<string, unknown>) : {};
         try {
-          const structured = await callTool(store, plan, api.name.slice(0, 80), tool, args, clock);
+          const structured = await callTool(store, plan, api.name.slice(0, 80), tool, args, clock, readOnly);
           sendRpc(req, res, {
             jsonrpc: "2.0",
             id,
