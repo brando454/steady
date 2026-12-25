@@ -1053,13 +1053,51 @@ async function recomputePrs(client: Queryable, exerciseId: string): Promise<void
   }
 }
 
+// Steady has one training account. A new workout is the boundary, not a
+// resume, a retry, or a call that only reads a workout. Use the new row's
+// recorded clock (including backdated starts), never the time of the sync.
+async function finishEarlierWorkouts(client: Queryable, newSessionId: string): Promise<void> {
+  // Serialize with set logging/undo and manual Finish. Read the last set in
+  // a second statement so it includes changes committed while waiting.
+  const candidates = await rows<{ id: string }>(
+    client,
+    `SELECT older.id
+     FROM sessions older JOIN sessions fresh ON fresh.id = $1
+     WHERE older.started_at < fresh.started_at AND older.completed_at IS NULL
+       AND older.deleted_at IS NULL AND NOT older.sample
+       AND COALESCE(older.source_kind, 'app') = 'app'
+     ORDER BY older.id FOR UPDATE OF older`,
+    [newSessionId],
+  );
+  if (!candidates.length) return;
+
+  // Prefilled and skipped-only plans have no recorded sets. Leave a workout
+  // open if its last recorded activity is later than this incoming start.
+  await client.query(
+    `WITH activity AS (
+       SELECT sx.session_id, MAX(st.logged_at) AS last_log
+       FROM session_exercises sx JOIN sets st ON st.session_exercise_id = sx.id
+       WHERE sx.session_id = ANY($2::uuid[]) AND st.logged_at IS NOT NULL
+       GROUP BY sx.session_id
+     )
+     UPDATE sessions older
+        SET completed_at = GREATEST(older.started_at, activity.last_log)
+     FROM activity, sessions fresh
+     WHERE fresh.id = $1 AND older.id = activity.session_id
+       AND activity.last_log <= fresh.started_at AND older.completed_at IS NULL`,
+    [newSessionId, candidates.map(row => row.id)],
+  );
+}
+
 export async function startSession(dayId: string, place: "gym" | "home" = "gym", replay: Record<string, unknown> = {}): Promise<SessionDTO> {
   const startedAt = recordedAt(replay.startedAt);
   const weekStart = weekStartCivil(civilDate(startedAt));
   const localId = replayId("workout", replay.requestId);
   const id = await tx(async (client) => {
+    // The app uses one shared training account. Serialize starts so two
+    // simultaneous taps cannot both pass the same-week resume check.
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('steady:workout-start'))");
     if (localId) {
-      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [localId]);
       const [prior] = await rows<{ day_id: string; deleted_at: unknown }>(client,
         "SELECT day_id, deleted_at FROM sessions WHERE id = $1", [localId]);
       if (prior) {
@@ -1142,6 +1180,7 @@ export async function startSession(dayId: string, place: "gym" | "home" = "gym",
     }
     if (place === "home") await applySessionPlace(client, sessionId, "home");
     await applyAcceptedCatchups(client, sessionId, dayId, weekStart);
+    await finishEarlierWorkouts(client, sessionId);
     return sessionId;
   });
   return requireSession(id);
@@ -1330,7 +1369,7 @@ async function openSet(client: Queryable, setId: string) {
      FROM sets s
      JOIN session_exercises sx ON sx.id = s.session_exercise_id
      JOIN sessions sess ON sess.id = sx.session_id
-     WHERE s.id = $1 AND sess.deleted_at IS NULL`,
+     WHERE s.id = $1 AND sess.deleted_at IS NULL FOR UPDATE OF sess`,
     [setId],
   );
   if (!found[0]) throw new HttpError(404, "Set not found");
@@ -1991,7 +2030,7 @@ export async function logExerciseSets(sessionExerciseId: string): Promise<Sessio
       client,
       `SELECT sx.session_id, sx.exercise_id, sx.is_cardio, sess.completed_at
        FROM session_exercises sx JOIN sessions sess ON sess.id = sx.session_id
-       WHERE sx.id = $1 AND sess.deleted_at IS NULL`,
+       WHERE sx.id = $1 AND sess.deleted_at IS NULL FOR UPDATE OF sess`,
       [sessionExerciseId],
     );
     const exercise = found[0];
@@ -2368,6 +2407,7 @@ export async function startQuickWorkout(body: Record<string, unknown>): Promise<
   }
   if (!picked.length) throw new HttpError(400, "No quick workout to build yet");
   const id = await tx(async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('steady:workout-start'))");
     const sessionId = randomUUID();
     const weekStart = weekStartCivil(civilDate(new Date()));
     const lighter = await lighterWeek(weekStart, client);
@@ -2433,6 +2473,7 @@ export async function startQuickWorkout(body: Record<string, unknown>): Promise<
       }
       order += 1;
     }
+    await finishEarlierWorkouts(client, sessionId);
     return sessionId;
   });
   return requireSession(id);
