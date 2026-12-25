@@ -81,7 +81,9 @@ final class AppModel: ObservableObject {
   private var patchTask: Task<Void, Never>?
   private var syncing = false
   private var draftGeneration = 0
-  private var logInFlight = false
+  @Published private(set) var logInFlight = false
+  @Published var undoSets: [WorkoutSet] = []
+  private var edited = Set<String>()
   private var foodFollowsToday = true
   private var midnightTimer: Timer?
 
@@ -296,11 +298,25 @@ final class AppModel: ObservableObject {
   func dismissDeload() { enqueue { await self.changeDeload { try await self.api.dismissDeload() } } }
 
   func acceptHint(sessionId: String, exerciseId: String, kind: String, weightLb: Double?, swapId: String?) {
-    enqueue { await self.acceptHintNow(sessionId: sessionId, exerciseId: exerciseId, kind: kind, weightLb: weightLb, swapId: swapId) }
+    guard !logInFlight else { return }
+    logInFlight = true
+    draftGeneration += 1
+    patchTask?.cancel()
+    enqueue {
+      defer { self.logInFlight = false }
+      await self.acceptHintNow(sessionId: sessionId, exerciseId: exerciseId, kind: kind, weightLb: weightLb, swapId: swapId)
+    }
   }
 
   func logAllSets(_ sessionExerciseId: String) {
-    enqueue { await self.logAllNow(sessionExerciseId) }
+    guard !logInFlight else { return }
+    logInFlight = true
+    draftGeneration += 1
+    patchTask?.cancel()
+    enqueue {
+      defer { self.logInFlight = false }
+      await self.logAllNow(sessionExerciseId)
+    }
   }
 
   func startQuick(place: String, backHurting: Bool) {
@@ -327,41 +343,70 @@ final class AppModel: ObservableObject {
     openSession(id)
   }
 
-  func logCurrent() {
-    guard !logInFlight else { return }
+  func targets() -> [(SessionExercise, WorkoutSet)] {
+    guard let session, let current = currentPair() else { return [] }
+    return unloggedRound(current.exercise, current.set, session)
+  }
+
+  func logCurrent(expected: [String]) {
+    guard !logInFlight, let id = currentPair()?.set.id, !expected.isEmpty,
+          targets().map({ $0.1.id }) == expected else { return }
+    logInFlight = true
+    draftGeneration += 1
+    patchTask?.cancel()
+    let values = drafts
+    enqueue {
+      defer { self.logInFlight = false }
+      await self.logCurrentNow(id, expected, values)
+    }
+  }
+
+  private func offerUndo(_ expected: [String]) {
+    undoSets = expected.compactMap { find(setId: $0)?.set }
+    let recent = undoSets
+    Task {
+      try? await Task.sleep(nanoseconds: 10_000_000_000)
+      if undoSets == recent { undoSets = [] }
+    }
+  }
+
+  func correct(_ sets: [WorkoutSet], edit: SetDraft? = nil) {
+    guard !logInFlight, let first = sets.first, let pair = find(setId: first.id),
+          let session, session.completedAt == nil else { return }
+    guard !session.isLocal, online, pending == 0 else {
+      banner = "Sync and reopen this workout before correcting a set."
+      return
+    }
+    let targets = sets.map { ["id": $0.id, "loggedAt": $0.loggedAt ?? ""] }
+    var body = edit.map { setBody(pair.exercise, $0) } ?? [:]
+    body["sets"] = AnyEncodable(targets)
+    body["action"] = AnyEncodable(edit == nil ? "undo" : "edit")
     logInFlight = true
     draftGeneration += 1
     patchTask?.cancel()
     enqueue {
-      await self.logCurrentNow()
-      self.logInFlight = false
+      defer { self.logInFlight = false }
+      do {
+        let next = try await self.api.correct(session.id, body: body)
+        guard self.session?.id == session.id else { return }
+        self.freshPr.removeAll()
+        let latest = self.undoSets.contains { target in sets.contains { $0.id == target.id } }
+        if latest { self.undoSets = [] }
+        self.adopt(next, keepDrafts: true)
+        if edit == nil {
+          if latest { self.skipRest() }
+          self.selectSet(first.id, exerciseId: pair.exercise.id)
+        }
+        self.banner = nil
+      } catch { self.banner = error.localizedDescription }
     }
-  }
-
-  /// The focused weight or rep field can be ahead of the draft. Copy it in before logging.
-  func applyFocusedNumber(setId: String, kind: String, text: String) {
-    guard var draft = drafts[setId] else { return }
-    let trimmed = text.trimmingCharacters(in: .whitespaces)
-    if kind == "reps" || kind == "minutes" {
-      let digits = trimmed.filter(\.isNumber)
-      if kind == "reps" { draft.reps = digits } else { draft.minutes = digits }
-    } else {
-      var seenDot = false
-      draft.weight = trimmed.filter { char in
-        if char.isNumber { return true }
-        if char == "." && !seenDot { seenDot = true; return true }
-        return false
-      }
-    }
-    drafts[setId] = draft
-    pushLive()
-    draftGeneration += 1
-    patchTask?.cancel()
   }
 
   func changeDraft(setId: String, _ draft: SetDraft) {
+    guard let target = find(setId: setId), target.set.loggedAt == nil else { return }
+    edited.insert(setId)
     drafts[setId] = draft
-    pushLive()
+    selectSet(setId, exerciseId: target.exercise.id)
     guard let pair = find(setId: setId), pair.set.loggedAt == nil else { return }
     draftGeneration += 1
     let generation = draftGeneration
@@ -369,13 +414,13 @@ final class AppModel: ObservableObject {
     patchTask = Task {
       try? await Task.sleep(nanoseconds: 450_000_000)
       if Task.isCancelled || generation != self.draftGeneration { return }
-      await self.patch(setId: setId, generation: generation)
+      self.enqueue { await self.patch(setId: setId, generation: generation) }
     }
   }
 
   func step(setId: String, weight delta: Int) {
     guard var draft = drafts[setId] else { return }
-    let next = max(0, (Double(draft.weight) ?? 0) + Double(delta) * 5)
+    let next = max(0, (Double(draft.weight) ?? 0) + Double(delta) * Double(find(setId: setId)?.exercise.stepSize ?? 5))
     draft.weight = Format.qty(next)
     changeDraft(setId: setId, draft)
   }
@@ -642,7 +687,13 @@ final class AppModel: ObservableObject {
     if let weightLb { body["weightLb"] = AnyEncodable(weightLb) }
     if let swapId { body["exerciseId"] = AnyEncodable(swapId) }
     do {
-      adopt(try await api.acceptHint(sessionId, body: body), keepDrafts: true)
+      let next = try await api.acceptHint(sessionId, body: body)
+      if kind == "weight", let exercise = next.exercises.first(where: { $0.id == exerciseId }) {
+        for row in exercise.sets where row.loggedAt == nil {
+          drafts[row.id]?.weight = Format.qty(row.weightLb)
+        }
+      }
+      adopt(next, keepDrafts: true)
     } catch {
       banner = error.localizedDescription
     }
@@ -651,7 +702,19 @@ final class AppModel: ObservableObject {
   private func logAllNow(_ sessionExerciseId: String) async {
     guard let session, !session.isLocal else { return }
     do {
+      guard let exercise = session.exercises.first(where: { $0.id == sessionExerciseId }) else { return }
+      let open = exercise.sets.filter { $0.loggedAt == nil && $0.skipped != true }
+      for row in open {
+        guard let draft = drafts[row.id], canLog(exercise, draft) else {
+          banner = "Complete each set before logging all."
+          return
+        }
+        if draft != SetDraft(set: row, exercise: exercise) {
+          _ = try await api.patchSet(row.id, body: setBody(exercise, draft))
+        }
+      }
       adopt(try await api.logAllSets(sessionExerciseId), keepDrafts: true)
+      offerUndo(open.map(\.id))
     } catch {
       banner = error.localizedDescription
     }
@@ -709,7 +772,7 @@ final class AppModel: ObservableObject {
       return
     }
     if let existing = outbox.compactMap({ item -> WorkoutSession? in
-      if case .local(let workout) = item, workout.dayId == dayId, workout.session.completedAt == nil { return workout.session }
+      if case .local(let workout) = item, workout.dayId == dayId, workout.session.weekStart == Boise.weekStart(Boise.civil()), workout.session.completedAt == nil { return workout.session }
       return nil
     }).first {
       adopt(existing, keepDrafts: false)
@@ -717,7 +780,8 @@ final class AppModel: ObservableObject {
       workoutPath.append(WorkoutRoute.session(existing.id))
       return
     }
-    let local = makeLocalSession(day)
+    var local = makeLocalSession(day)
+    local.place = place
     outbox.append(.local(LocalWorkout(id: UUID(), dayId: dayId, session: local, actions: [], applied: 0, serverSessionId: nil, idMap: [:])))
     saveOutbox()
     adopt(local, keepDrafts: false)
@@ -739,8 +803,9 @@ final class AppModel: ObservableObject {
     }
   }
 
-  private func logCurrentNow() async {
-    guard let session, let current = currentPair(), current.set.loggedAt == nil else { return }
+  private func logCurrentNow(_ id: String, _ expected: [String], _ drafts: [String: SetDraft]) async {
+    guard let session, session.completedAt == nil, let current = currentPair(), current.set.id == id,
+          targets().map({ $0.1.id }) == expected else { return }
     let round = unloggedRound(current.exercise, current.set, session)
     let ready = round.compactMap { pair -> (SessionExercise, WorkoutSet, SetDraft)? in
       guard let draft = drafts[pair.1.id] else { return nil }
@@ -755,6 +820,7 @@ final class AppModel: ObservableObject {
     defer { stayOnExerciseId = nil }
     let label = restLabel(current.exercise, session)
     let reps = ready.map { Double($0.2.reps) ?? $0.0.repCount }.min() ?? current.exercise.repCount
+    let loggedAt = ISO8601DateFormatter().string(from: Date())
     let superset = ready.count > 1 || (current.exercise.supersetGroup?.isEmpty == false && ready.count >= 1 && !current.exercise.isCardio && supersetMembers(current.exercise, session).count > 1)
     if session.isLocal {
       for item in ready {
@@ -762,7 +828,7 @@ final class AppModel: ObservableObject {
         markLogged(setId: item.1.id, draft: item.2, exercise: item.0)
       }
       didLogSet()
-      if !current.exercise.isCardio { beginRest(name: label, reps: reps) }
+      if !current.exercise.isCardio { beginRest(name: label, reps: reps, override: current.exercise.restSeconds) }
       return
     }
     do {
@@ -777,25 +843,35 @@ final class AppModel: ObservableObject {
       holdLive = true
       adopt(next, keepDrafts: true)
       holdLive = false
+      offerUndo(expected)
+      for (movement, logged, value) in ready where !movement.isCardio {
+        guard let updated = next.exercises.first(where: { $0.id == movement.id }),
+              let open = updated.sets.first(where: { $0.setIndex == logged.setIndex + 1 && $0.loggedAt == nil && $0.skipped != true }),
+              !edited.contains(open.id), var draft = self.drafts[open.id],
+              open.weightLb == nil || open.weightLb == logged.weightLb else { continue }
+        draft.weight = value.weight
+        draft.reps = value.reps
+        self.drafts[open.id] = draft
+      }
       didLogSet()
-      if !current.exercise.isCardio { beginRest(name: label, reps: reps) }
+      if !current.exercise.isCardio { beginRest(name: label, reps: reps, override: current.exercise.restSeconds) }
       banner = nil
     } catch {
       if APIError.isOffline(error) {
         online = false
         if superset {
           let sets = ready.map { RoundSetBody(id: $0.1.id, weightLb: Double($0.2.weight) ?? 0, reps: Double($0.2.reps) ?? 0) }
-          queue(method: "POST", path: "/api/sessions/\(session.id)/rounds", body: ["sets": AnyEncodable(sets)])
+          queue(method: "POST", path: "/api/sessions/\(session.id)/rounds", body: ["sets": AnyEncodable(sets), "loggedAt": AnyEncodable(loggedAt)])
         } else {
-          queue(method: "POST", path: "/api/sets/\(ready[0].1.id)/log", body: setBody(ready[0].0, ready[0].2))
+          queue(method: "POST", path: "/api/sets/\(ready[0].1.id)/log", body: setBody(ready[0].0, ready[0].2).merging(["loggedAt": AnyEncodable(loggedAt)]) { old, _ in old })
         }
         for item in ready {
           markLogged(setId: item.1.id, draft: item.2, exercise: item.0)
         }
         didLogSet()
-        if !current.exercise.isCardio { beginRest(name: label, reps: reps) }
+        if !current.exercise.isCardio { beginRest(name: label, reps: reps, override: current.exercise.restSeconds) }
       } else if await recover(error) {
-        await logCurrentNow()
+        await logCurrentNow(id, expected, drafts)
       }
     }
   }
@@ -962,6 +1038,7 @@ final class AppModel: ObservableObject {
       await sync()
       return
     }
+    let completedAt = ISO8601DateFormatter().string(from: Date())
     do {
       _ = try await api.finish(session.id)
       workoutPath = NavigationPath()
@@ -973,7 +1050,7 @@ final class AppModel: ObservableObject {
     } catch {
       if APIError.isOffline(error) {
         online = false
-        queue(method: "POST", path: "/api/sessions/\(session.id)/finish", body: nil)
+        queue(method: "POST", path: "/api/sessions/\(session.id)/finish", body: ["completedAt": AnyEncodable(completedAt)])
         workoutPath = NavigationPath()
         self.session = nil
         rest.stop()
@@ -1168,6 +1245,9 @@ final class AppModel: ObservableObject {
     while let item = outbox.first {
       do {
         try await process(item)
+        if case .local(let latest) = outbox.first, latest.id == item.id, latest.applied < latest.actions.count {
+          continue
+        }
         if outbox.first?.id == item.id { outbox.removeFirst() }
         saveOutbox()
       } catch APIError.offline {
@@ -1207,12 +1287,15 @@ final class AppModel: ObservableObject {
       let synced = try await SyncEngine.replay(local: &workout, api: api) { updated in
         self.replaceLocal(updated)
       }
-      adopt(synced, keepDrafts: false)
+      if case .local(let latest) = outbox.first, latest.id == workout.id, latest.applied < latest.actions.count { return }
+      if session?.id == workout.session.id || session?.id == synced.id {
+        adopt(synced, keepDrafts: false)
+      }
     }
   }
 
-  private func beginRest(name: String, reps: Double) {
-    let seconds = RestClock.seconds(forReps: reps)
+  private func beginRest(name: String, reps: Double, override: Int) {
+    let seconds = override > 0 ? override : RestClock.seconds(forReps: reps)
     let planned = max(15, seconds)
     restEnds = Date().addingTimeInterval(TimeInterval(planned))
     restName = name
@@ -1229,7 +1312,7 @@ final class AppModel: ObservableObject {
 
   private func liveCopy() -> LiveLine.Copy? {
     guard let session else { return nil }
-    return LiveLine.current(session: session, drafts: drafts)
+    return LiveLine.current(session: session, drafts: drafts, selected: currentSetId)
   }
 
   private func skipSetNow(_ id: String, skipped: Bool) async {
@@ -1358,16 +1441,18 @@ final class AppModel: ObservableObject {
       createdExerciseId: createdExerciseId,
       swapExerciseId: swapId,
       scope: scope,
-      customName: custom
+      customName: custom,
+      recordedAt: ISO8601DateFormatter().string(from: Date())
     )
     if let index = localIndex(session.id) {
       if case .local(var workout) = outbox[index] {
-        if kind == "patch", let last = workout.actions.indices.last, workout.actions[last].kind == "patch", workout.actions[last].setId == set?.id {
+        if !syncing, kind == "patch", let last = workout.actions.indices.last, workout.actions[last].kind == "patch", workout.actions[last].setId == set?.id {
           workout.actions[last] = action
         } else {
           workout.actions.append(action)
         }
         workout.session = self.session ?? session
+        if kind == "finish" { workout.session.completedAt = action.recordedAt }
         outbox[index] = .local(workout)
       }
     }
@@ -1383,7 +1468,12 @@ final class AppModel: ObservableObject {
 
   private func replaceLocal(_ workout: LocalWorkout) {
     guard let index = outbox.firstIndex(where: { $0.id == workout.id }) else { return }
-    outbox[index] = .local(workout)
+    // Replay awaits the network. Preserve any actions added while it was suspended.
+    guard case .local(var latest) = outbox[index] else { return }
+    latest.serverSessionId = workout.serverSessionId
+    latest.idMap = workout.idMap
+    latest.applied = workout.applied
+    outbox[index] = .local(latest)
     saveOutbox()
   }
 
@@ -1400,6 +1490,12 @@ final class AppModel: ObservableObject {
   }
 
   private func adopt(_ session: WorkoutSession, keepDrafts: Bool) {
+    if self.session?.id != session.id {
+      currentSetId = nil
+      workingExerciseId = nil
+      undoSets = []
+      edited.removeAll()
+    }
     self.session = session
     CacheStore.saveSession(session)
     if !keepDrafts { drafts = [:] }
@@ -1408,12 +1504,16 @@ final class AppModel: ObservableObject {
         drafts[set.id] = SetDraft(set: set, exercise: exercise)
       }
     }
+    if !session.exercises.contains(where: { $0.id == workingExerciseId }) { workingExerciseId = nil }
     let currentExercise = session.exercises.first { $0.sets.contains { $0.id == currentSetId } }
     let currentSet = currentExercise?.sets.first { $0.id == currentSetId }
-    let currentStillOpen = currentSet?.loggedAt == nil && currentSet?.skipped != true && currentExercise?.skipped != true
+    let currentStillOpen = currentSet != nil && currentSet?.loggedAt == nil && currentSet?.skipped != true && currentExercise?.skipped != true
     if let stay = stayOnExerciseId, let exercise = session.exercises.first(where: { $0.id == stay }) {
       workingExerciseId = stay
       currentSetId = exercise.sets.sorted { $0.setIndex < $1.setIndex }.first { $0.loggedAt == nil && $0.skipped != true }?.id
+    } else if currentSetId == nil, let workingExerciseId,
+              let active = session.exercises.first(where: { $0.id == workingExerciseId && $0.skipped != true }) {
+      currentSetId = active.sets.first(where: { $0.loggedAt == nil && $0.skipped != true })?.id
     } else if !currentStillOpen {
       if let next = session.currentSet() {
         currentSetId = next.set.id
@@ -1477,25 +1577,7 @@ final class AppModel: ObservableObject {
   func selectSet(_ setId: String, exerciseId: String) {
     currentSetId = setId
     workingExerciseId = exerciseId
-  }
-
-  /// Moves to another exercise only after he asks. The open sets of the one he just finished stay put until then.
-  func moveOn() {
-    guard let session, let workingExerciseId else { return }
-    let ordered = session.exercises.sorted {
-      if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
-      return ($0.supersetOrder ?? 0) < ($1.supersetOrder ?? 0)
-    }
-    let index = ordered.firstIndex { $0.id == workingExerciseId } ?? -1
-    let rest = index < 0 ? ordered : Array(ordered.dropFirst(index + 1)) + Array(ordered.prefix(max(0, index)))
-    for exercise in rest where exercise.skipped != true {
-      if let set = exercise.sets.sorted(by: { $0.setIndex < $1.setIndex }).first(where: { $0.loggedAt == nil && $0.skipped != true }) {
-        self.workingExerciseId = exercise.id
-        currentSetId = set.id
-        pendingScroll = exercise.id
-        return
-      }
-    }
+    pushLive()
   }
 
   private func currentPair() -> (exercise: SessionExercise, set: WorkoutSet)? {

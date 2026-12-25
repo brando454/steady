@@ -21,6 +21,12 @@ struct WorkoutSet: Codable, Identifiable, Hashable {
   var place: String? = nil
 }
 
+struct PriorSet: Codable, Hashable {
+  var index: Int
+  var weight: Double
+  var reps: Double
+}
+
 struct SessionExercise: Codable, Identifiable, Hashable {
   var id: String
   var exerciseId: String
@@ -46,6 +52,15 @@ struct SessionExercise: Codable, Identifiable, Hashable {
   var sets: [WorkoutSet]
   var hint: ExerciseHint? = nil
   var machine: MachineSetup? = nil
+  var previous: [PriorSet]? = nil
+
+  var stepSize: Int { max(1, UserDefaults.standard.object(forKey: "step." + exerciseId) as? Int ?? 5) }
+  var restSeconds: Int { UserDefaults.standard.integer(forKey: "rest." + exerciseId) }
+
+  func preceding(_ target: WorkoutSet) -> WorkoutSet? {
+    sets.filter { $0.setIndex < target.setIndex && $0.loggedAt != nil && $0.skipped != true }
+      .max { $0.setIndex < $1.setIndex }
+  }
 }
 
 struct MachineSetup: Codable, Hashable {

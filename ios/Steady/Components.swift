@@ -48,58 +48,6 @@ private struct AccentButtonStyle: ButtonStyle {
   }
 }
 
-/// UIButton keeps the tap when a weight or rep field is focused. A SwiftUI button often spends that tap dismissing the keyboard.
-struct LogSetButton: UIViewRepresentable {
-  var title: String
-  var action: () -> Void
-
-  func makeUIView(context: Context) -> UIButton {
-    let button = UIButton(type: .custom)
-    button.configuration = context.coordinator.configuration(title)
-    button.configurationUpdateHandler = { button in
-      button.alpha = button.isHighlighted ? 0.72 : 1
-    }
-    button.addTarget(context.coordinator, action: #selector(Coordinator.tap), for: .touchUpInside)
-    button.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    return button
-  }
-
-  func updateUIView(_ button: UIButton, context: Context) {
-    context.coordinator.action = action
-    button.configuration = context.coordinator.configuration(title)
-  }
-
-  func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
-    CGSize(width: proposal.width ?? uiView.intrinsicContentSize.width, height: 44)
-  }
-
-  func makeCoordinator() -> Coordinator { Coordinator(action: action) }
-
-  final class Coordinator: NSObject {
-    var action: () -> Void
-    init(action: @escaping () -> Void) { self.action = action }
-
-    func configuration(_ title: String) -> UIButton.Configuration {
-      var config = UIButton.Configuration.filled()
-      config.title = title
-      config.baseBackgroundColor = Theme.accentUI
-      config.baseForegroundColor = Theme.onAccentUI
-      config.background.cornerRadius = 14
-      config.cornerStyle = .fixed
-      config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-        var outgoing = incoming
-        outgoing.font = .systemFont(ofSize: 14, weight: .semibold)
-        return outgoing
-      }
-      config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
-      return config
-    }
-
-    @objc func tap() { action() }
-  }
-}
-
 struct QuietButton: View {
   var title: String
   var action: () -> Void
@@ -218,9 +166,9 @@ private struct ScrollKeeper: UIViewRepresentable {
       if showing, let field = firstResponder(in: scroll) {
         let box = field.convert(field.bounds, to: scroll)
         let covered = keyboardOverlap(scroll)
-        let bottom = scroll.bounds.height - covered - 16
+        let bottom = scroll.bounds.maxY - covered - 16
         if box.maxY > bottom {
-          target = saved + (box.maxY - bottom)
+          target = scroll.bounds.minY + (box.maxY - bottom)
         }
       }
       target = min(max(0, target), maxOffset)
