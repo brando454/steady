@@ -506,6 +506,12 @@ async function callTool(store: SteadyStore, plan: MobilityRepo, client: string, 
   throw new HttpError(400, "Unknown tool");
 }
 
+// Shared with the combined gateway; every call still traverses the read-only allowlist.
+export const steadyReadOnlyTools = READ_ONLY_TOOLS;
+export function callSteadyReadOnlyTool(deps: SteadyDeps, client: string, name: string, args: Record<string, unknown>, now: Date) {
+  return callTool(deps.store, deps.mobility, client, name, args, now, true);
+}
+
 export function createSteadyMcpRouter(deps: SteadyDeps, readOnly = false): Router {
   const store = deps.store;
   const plan = deps.mobility;

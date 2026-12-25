@@ -2,7 +2,9 @@ import { Router, type Request, type Response } from "express";
 import { rateLimit } from "../auth";
 import { HttpError } from "../util";
 import { readIngredient, readNutrients, totalNutrients, type Ingredient } from "./nutrients";
-import { isReadOnlyClient, publicOrigin, scopedTokenHash } from "./oauth";
+import { combinedTokenHash, isCombinedClient, isReadOnlyClient, publicOrigin, scopedTokenHash } from "./oauth";
+import { callSteadyReadOnlyTool, steadyReadOnlyTools } from "../steady/mcp";
+import type { SteadyDeps } from "../steady/oauth";
 import type { AbblStore, AbblUser, McpAudit } from "./records";
 import { presentMeal, readLoggedDate, readMealMeta } from "./service";
 
@@ -209,7 +211,9 @@ async function callTool(store: AbblStore, user: AbblUser, clientName: string, na
   throw new HttpError(400, "Unknown tool");
 }
 
-export function createMcpRouter(deps: OauthDepsLike, readOnly = false): Router {
+export function createMcpRouter(deps: OauthDepsLike, readOnly = false, steady?: SteadyDeps): Router {
+  const combined = !!steady;
+  if (combined && !readOnly) throw new Error("Combined connections must be read-only");
   const store = deps.store;
   const now = deps.now ?? (() => new Date());
   const router = Router();
@@ -231,7 +235,7 @@ export function createMcpRouter(deps: OauthDepsLike, readOnly = false): Router {
       const origin = publicOrigin(req);
       if (readOnly) res.set("Cache-Control", "no-store");
       const unauthorized = () => {
-        res.set("WWW-Authenticate", `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/abbl/${readOnly ? "mcp-readonly" : "mcp"}"`);
+        res.set("WWW-Authenticate", `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/${combined ? "fitness" : "abbl"}/${readOnly ? "mcp-readonly" : "mcp"}"`);
         res.status(401).json({ error: "Sign in required" });
       };
       const version = req.get("mcp-protocol-version");
@@ -241,9 +245,9 @@ export function createMcpRouter(deps: OauthDepsLike, readOnly = false): Router {
       }
       const match = /^Bearer\s+(\S+)$/i.exec((req.get("authorization") ?? "").trim());
       const secret = match?.[1] ?? "";
-      const api = secret ? await store.apiTokenForHash(scopedTokenHash(secret, readOnly), clock) : null;
+      const api = secret ? await store.apiTokenForHash((combined ? combinedTokenHash(secret) : scopedTokenHash(secret, readOnly)), clock) : null;
       const user = api ? await store.userById(api.userId) : null;
-      if (!api || !user || isReadOnlyClient(api.clientId) !== readOnly || (readOnly && (api.kind !== "oauth" || user.disabled || !api.connectionId))) {
+      if (!api || !user || isReadOnlyClient(api.clientId) !== readOnly || isCombinedClient(api.clientId) !== combined || (readOnly && (api.kind !== "oauth" || user.disabled || !api.connectionId))) {
         if (!rateLimit(`abbl-mcp-ip:${req.ip || "unknown"}`, 30, 60_000, clock.getTime())) {
           res.set("Retry-After", "60");
           res.status(429).json({ error: "Too many requests" });
@@ -280,7 +284,7 @@ export function createMcpRouter(deps: OauthDepsLike, readOnly = false): Router {
           result: {
             protocolVersion: requested && SUPPORTED.has(requested) ? requested : protocol,
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: readOnly ? "abbl-readonly" : "abbl", version: "1.0.0" },
+            serverInfo: { name: combined ? "steady-abbl-readonly" : readOnly ? "abbl-readonly" : "abbl", version: "1.0.0" },
           },
         });
         return;
@@ -290,7 +294,7 @@ export function createMcpRouter(deps: OauthDepsLike, readOnly = false): Router {
         return;
       }
       if (message.method === "tools/list") {
-        sendRpc(req, res, { jsonrpc: "2.0", id, result: { tools: readOnly ? READ_ONLY_TOOLS : TOOLS } });
+        sendRpc(req, res, { jsonrpc: "2.0", id, result: { tools: combined ? [...READ_ONLY_TOOLS, ...steadyReadOnlyTools] : readOnly ? READ_ONLY_TOOLS : TOOLS } });
         return;
       }
       if (message.method === "tools/call") {
@@ -298,7 +302,9 @@ export function createMcpRouter(deps: OauthDepsLike, readOnly = false): Router {
         const tool = typeof params.name === "string" ? params.name : "";
         const args = params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments) ? (params.arguments as Record<string, unknown>) : {};
         try {
-          const structured = await callTool(store, user, api.name.slice(0, 80), tool, args, clock, readOnly);
+          const structured = steady && !READ_ONLY_NAMES.has(tool)
+            ? await callSteadyReadOnlyTool(steady, api.name.slice(0, 80), tool, args, clock)
+            : await callTool(store, user, api.name.slice(0, 80), tool, args, clock, readOnly);
           sendRpc(req, res, {
             jsonrpc: "2.0",
             id,
