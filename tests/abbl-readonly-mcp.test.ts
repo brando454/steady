@@ -11,6 +11,11 @@ import { HttpError } from "../src/server/util";
 
 function listen(store: AbblStore, now: () => Date) {
   const app = express();
+  // Match the production app's security policy, including form-action.
+  app.use((_req, res, next) => {
+    res.setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
+    next();
+  });
   app.use(express.json({ limit: "1mb" }));
   attachAbbl(app, { store, now });
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -49,6 +54,7 @@ async function call(base: string, token: string, name: string, args: unknown = {
 }
 
 const redirect = "http://127.0.0.1/callback";
+const chatgptRedirect = "https://chatgpt.com/connector/oauth/callback";
 const totals = { kcal: 240, protein_g: 30, carbs_g: 20, fat_g: 5, fiber_g: 3 };
 const fixture: NewMeal = {
   date: "2026-11-14", time: "12:00", meal: "lunch", note: null, name: "Synthetic lunch",
@@ -102,7 +108,7 @@ async function exerciseReadOnly(store: AbblStore, start: string) {
 
     const register = async (origin: string) => json(await fetch(`${origin}/register`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_name: "Read-only CI fixture", redirect_uris: [redirect], token_endpoint_auth_method: "none" }),
+      body: JSON.stringify({ client_name: "Read-only CI fixture", redirect_uris: [redirect, chatgptRedirect], token_endpoint_auth_method: "none" }),
     }));
     const roReg = await register(oauth);
     assert.equal(roReg.status, 201);
@@ -122,6 +128,17 @@ async function exerciseReadOnly(store: AbblStore, start: string) {
     const html = await form.text();
     assert.match(html, /Personal access token/);
     assert.match(html, /type="password"/);
+    assert.match(html, /action="\/api\/abbl\/oauth-readonly\/authorize"/);
+    assert.match(form.headers.get("content-security-policy") ?? "", /form-action 'self' http:\/\/127\.0\.0\.1;/);
+    assert.match(form.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+    const chatgptForm = await fetch(`${oauth}/authorize?${new URLSearchParams({ ...fields, redirect_uri: chatgptRedirect })}`);
+    assert.equal(chatgptForm.status, 200);
+    assert.match(chatgptForm.headers.get("content-security-policy") ?? "", /form-action 'self' https:\/\/chatgpt\.com;/);
+    const wrongRedirect = await fetch(`${oauth}/authorize?${new URLSearchParams({ ...fields, redirect_uri: "https://unregistered.invalid/callback" })}`);
+    assert.equal(wrongRedirect.status, 400);
+    assert.match(wrongRedirect.headers.get("content-security-policy") ?? "", /form-action 'self';/);
+    const legacyForm = await fetch(`${legacyOauth}/authorize?${new URLSearchParams({ ...fields, client_id: oldClient })}`);
+    assert.match(legacyForm.headers.get("content-security-policy") ?? "", /form-action 'self';/);
     assert.equal(html.includes(pat), false);
     const authorize = (changes: Record<string, string> = {}, origin = oauth) => fetch(`${origin}/authorize`, {
       method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -131,9 +148,11 @@ async function exerciseReadOnly(store: AbblStore, start: string) {
     assert.equal((await authorize({ client_id: oldClient })).status, 400);
     assert.equal((await authorize({}, legacyOauth)).status, 400);
     assert.equal((await authorize({ code: session })).status, 400);
-    assert.equal((await authorize({ code: "not-a-token" })).status, 400);
+    const invalidPat = await authorize({ code: "not-a-token" });
+    assert.equal(invalidPat.status, 400);
+    assert.match(invalidPat.headers.get("content-security-policy") ?? "", /form-action 'self' http:\/\/127\.0\.0\.1;/);
     const signed = await authorize();
-    assert.equal(signed.status, 302);
+    assert.equal(signed.status, 303);
     const location = new URL(signed.headers.get("location")!);
     assert.equal(location.searchParams.get("state"), fields.state);
     assert.equal(location.toString().includes(pat), false);
