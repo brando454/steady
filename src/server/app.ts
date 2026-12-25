@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { fileURLToPath } from "url";
+import { attachFitnessReadOnly } from "./fitness/mount";
 import { attachAbbl } from "./abbl/mount";
 import { PgAbblStore } from "./abbl/pg";
 import { attachSteadyPublic, attachSteadyTokens } from "./steady/mount";
@@ -121,9 +122,11 @@ export function createApp(passcode: string) {
     const limit = req.path === "/api/abbl/v1/estimate" ? "32mb" : "6mb";
     express.json({ limit })(req, res, next);
   });
-  attachAbbl(app, { store: new PgAbblStore() });
+  const abbl = { store: new PgAbblStore() };
+  attachAbbl(app, abbl);
   const steady = { store: new PgSteadyStore(), passcode, mobility: mobilityRepo };
   attachSteadyPublic(app, steady);
+  attachFitnessReadOnly(app, abbl, steady);
 
   app.get("/health", async (_req, res) => {
     try {
