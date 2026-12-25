@@ -5,6 +5,8 @@ import { INGREDIENT_UNITS, type Ingredient, type IngredientUnit, type Nutrients 
 import type {
   AbblStore,
   AbblUser,
+  DayLoggingStatus,
+  LoggingStatus,
   ApiToken,
   AuthCode,
   CredentialInfo,
@@ -428,6 +430,17 @@ export class PgAbblStore implements AbblStore {
       grouped.set(row.meal_id, list);
     }
     return grouped;
+  }
+
+  async listLoggingStatuses(userId: string, start: string, end: string): Promise<DayLoggingStatus[]> {
+    const found = await rows<{ date: string; status: LoggingStatus; updated_at: Date | string }>(this.db,
+      "SELECT log_date::text AS date, status, updated_at FROM abbl_logging_status WHERE user_id = $1 AND log_date BETWEEN $2::date AND $3::date ORDER BY log_date", [userId, start, end]);
+    return found.map(row => ({ date: row.date, status: row.status, updatedAt: iso(row.updated_at) }));
+  }
+
+  async putLoggingStatus(userId: string, date: string, status: LoggingStatus, now: Date): Promise<DayLoggingStatus> {
+    await this.db.query("INSERT INTO abbl_logging_status (user_id, log_date, status, updated_at) VALUES ($1,$2::date,$3,$4) ON CONFLICT (user_id, log_date) DO UPDATE SET status = EXCLUDED.status, updated_at = EXCLUDED.updated_at", [userId,date,status,now]);
+    return { date, status, updatedAt: now.toISOString() };
   }
 
   async listMeals(userId: string, date: string): Promise<MealRecord[]> {

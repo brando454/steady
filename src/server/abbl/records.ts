@@ -129,6 +129,8 @@ export type McpAudit = {
 
 export type NewRecipe = Omit<RecipeRecord, "id">;
 export type NewMeal = Omit<MealRecord, "id">;
+export type LoggingStatus = "unmarked" | "in_progress" | "complete" | "partial";
+export type DayLoggingStatus = { date: string; status: LoggingStatus; updatedAt: string | null };
 
 export type SteadyFavorite = {
   id: string;
@@ -164,6 +166,8 @@ export type AbblStore = {
   updateRecipe(userId: string, id: string, recipe: NewRecipe): Promise<RecipeRecord | null>;
   deleteRecipe(userId: string, id: string): Promise<boolean>;
   copyRecipe(fromUserId: string, recipeId: string, toUserId: string): Promise<RecipeRecord | null>;
+  listLoggingStatuses(userId: string, start: string, end: string): Promise<DayLoggingStatus[]>;
+  putLoggingStatus(userId: string, date: string, status: LoggingStatus, now: Date): Promise<DayLoggingStatus>;
   listMeals(userId: string, date: string): Promise<MealRecord[]>;
   listMealsBetween(userId: string, start: string, end: string): Promise<MealRecord[]>;
   getMeal(userId: string, id: string): Promise<MealRecord | null>;

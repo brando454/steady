@@ -87,6 +87,14 @@ async function exerciseReadOnly(store: AbblStore, start: string) {
     assert.equal(await store.deleteMeal(owner.id, deleted.id, new Date("2026-09-01T00:00:00Z")), true);
     await store.putTargets(owner.id, totals);
     const snapshot = await store.getMeal(owner.id, ownMeal.id);
+    const marker = await json(await fetch(`${base}/api/abbl/v1/days/${fixture.date}/status`, {method:"PUT",headers:sessionHeaders,body:JSON.stringify({status:"complete"})}));
+    assert.equal(marker.status,200);
+    assert.equal(marker.body.status,"complete");
+    await store.putLoggingStatus(other.id, fixture.date, "partial", now());
+    assert.equal((await fetch(`${base}/api/abbl/v1/days/${fixture.date}/status`, {method:"PUT",headers:sessionHeaders,body:JSON.stringify({status:"invalid"})})).status,400);
+    const history = await json(await fetch(`${base}/api/abbl/v1/meal-history?start=2026-11-13&end=2026-11-14`, {headers:sessionHeaders}));
+    assert.deepEqual((history.body.meals as {id:string}[]).map(m=>m.id),[ownMeal.id]);
+    assert.equal((await fetch(`${base}/api/abbl/v1/meal-history?start=2026-01-01&end=2026-11-14`, {headers:sessionHeaders})).status,400);
 
     const resource = await json(await fetch(`${base}/.well-known/oauth-protected-resource/api/abbl/mcp-readonly`));
     assert.equal(resource.status, 200);
@@ -185,7 +193,7 @@ async function exerciseReadOnly(store: AbblStore, start: string) {
     assert.equal(initialized.status, 200);
     const listed = await json(await mcp(base, access, "tools/list"));
     const tools = (listed.body.result as { tools: Array<{ name: string; annotations: { readOnlyHint: boolean } }> }).tools;
-    assert.deepEqual(tools.map(t => t.name), ["list_meals", "get_totals", "get_targets"]);
+    assert.deepEqual(tools.map(t => t.name), ["list_meals", "get_totals", "get_targets", "get_weekly_summary"]);
     assert.ok(tools.every(t => t.annotations.readOnlyHint));
     const day = await call(base, access, "list_meals", { date: fixture.date, userId: other.id });
     assert.equal(day.isError, false);
@@ -193,6 +201,17 @@ async function exerciseReadOnly(store: AbblStore, start: string) {
     assert.deepEqual(meals.map(m => m.id), [ownMeal.id]);
     const range = await call(base, access, "get_totals", { start: "2026-11-13", end: "2026-11-14" });
     assert.equal((range.structuredContent?.totals as { protein_g: number }).protein_g, totals.protein_g);
+    const weekly = await call(base, access, "get_weekly_summary", {start:"2026-11-13"});
+    assert.equal(weekly.isError,false);
+    const weekDays = weekly.structuredContent?.days as {date:string;loggingStatus:string;mealCount:number;totals:unknown}[];
+    assert.equal(weekDays.length,7);
+    assert.deepEqual(weekDays[0], {date:"2026-11-13", loggingStatus:"unmarked", statusUpdatedAt:null, mealCount:0, totals:null});
+    assert.equal(weekDays[1].loggingStatus,"complete");
+    assert.equal(weekDays[1].mealCount,1);
+    assert.equal(weekly.structuredContent?.daysWithEntries,1);
+    assert.equal(weekly.structuredContent?.reportedCompleteDays,1);
+    assert.equal((await fetch(`${base}/api/abbl/v1/days/${fixture.date}/status`, {method:"PUT", headers:{Authorization:`Bearer ${access}`,"Content-Type":"application/json"},body:JSON.stringify({status:"partial"})})).status,401);
+    assert.equal((await store.listLoggingStatuses(owner.id,fixture.date,fixture.date))[0].status,"complete");
     const targets = await call(base, access, "get_targets");
     assert.equal((targets.structuredContent?.targets as { protein_g: number }).protein_g, totals.protein_g);
     for (const name of ["log_meal", "edit_meal", "delete_meal", "restore_meal", "unknown"]) {

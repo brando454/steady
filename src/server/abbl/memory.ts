@@ -4,6 +4,8 @@ import type { Nutrients } from "./nutrients";
 import type {
   AbblStore,
   AbblUser,
+  DayLoggingStatus,
+  LoggingStatus,
   ApiToken,
   AuthCode,
   CredentialInfo,
@@ -29,6 +31,7 @@ export class MemoryAbblStore implements AbblStore {
   tokens: TokenRow[] = [];
   targets = new Map<string, Nutrients>();
   recipes = new Map<string, { userId: string; recipe: RecipeRecord }>();
+  loggingStatuses = new Map<string, { userId: string; record: DayLoggingStatus }>();
   meals = new Map<string, { userId: string; meal: MealRecord }>();
   favorites: SteadyFavorite[] = [];
   oauthClients = new Map<string, OauthClient>();
@@ -201,6 +204,16 @@ export class MemoryAbblStore implements AbblStore {
       servings: recipe.servings,
       notes: recipe.notes,
     });
+  }
+
+  async listLoggingStatuses(userId: string, start: string, end: string): Promise<DayLoggingStatus[]> {
+    return [...this.loggingStatuses.values()].filter(x => x.userId === userId && x.record.date >= start && x.record.date <= end).map(x => ({ ...x.record }));
+  }
+
+  async putLoggingStatus(userId: string, date: string, status: LoggingStatus, now: Date): Promise<DayLoggingStatus> {
+    const record = { date, status, updatedAt: now.toISOString() };
+    this.loggingStatuses.set(`${userId}:${date}`, { userId, record });
+    return { ...record };
   }
 
   async listMeals(userId: string, date: string): Promise<MealRecord[]> {
