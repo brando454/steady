@@ -67,6 +67,19 @@ function readOnlyRedirectAllowed(uri: string): boolean {
   return !url.hash && (url.protocol === "https:" || url.protocol === "http:");
 }
 
+// The main app denies off-origin form submissions. Some browsers extend
+// form-action to redirects, so permit only the validated callback origin on
+// the authorization document. Do not alter the rest of the security policy.
+function allowReadOnlyCallback(res: Response, redirectUri: string): void {
+  const origin = new URL(redirectUri).origin;
+  // Avoid interpolating unusual URL host characters into a CSP directive.
+  if (!/^https?:\/\/(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\])(?::\d+)?$/.test(origin)) return;
+  const policy = res.getHeader("Content-Security-Policy");
+  if (typeof policy !== "string") return;
+  res.setHeader("Content-Security-Policy", policy.replace(/(^|;\s*)form-action\s+'self'(?=\s*(?:;|$))/, (_match, prefix: string) =>
+    `${prefix}form-action 'self' ${origin}`));
+}
+
 function field(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
@@ -79,7 +92,7 @@ function authorizePage(fields: Record<string, string>, message: string, readOnly
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in to abbl</title>
 <style>body{font-family:system-ui,sans-serif;background:#f6f4ef;color:#1c1915;margin:0}main{max-width:24rem;margin:4rem auto;padding:1.5rem}label,button,input{display:block;width:100%}input,button{font:inherit;padding:.7rem;margin:.4rem 0 1rem}button{background:#1c1915;color:#fff;border:0}p{color:#6b6258}</style>
 </head><body><main><h1>Sign in to abbl</h1><p>${escapeHtml(message)}</p>
-<form method="post"><label for="code">${readOnly ? "Personal access token" : "Invite code"}</label><input id="code" name="code" ${readOnly ? 'type="password" autocomplete="off" spellcheck="false" autocapitalize="off"' : 'autocomplete="one-time-code"'} required>${hidden}
+<form method="post"${readOnly ? ' action="/api/abbl/oauth-readonly/authorize"' : ""}><label for="code">${readOnly ? "Personal access token" : "Invite code"}</label><input id="code" name="code" ${readOnly ? 'type="password" autocomplete="off" spellcheck="false" autocapitalize="off"' : 'autocomplete="one-time-code"'} required>${hidden}
 <button type="submit">${readOnly ? "Authorize read-only access" : "Continue"}</button></form></main></body></html>`;
 }
 
@@ -181,6 +194,7 @@ export function createOauthRouter(deps: OauthDeps, readOnly = false): Router {
         res.status(400).type("html").send("Invalid read-only authorization request.");
         return;
       }
+      allowReadOnlyCallback(res, fields.redirect_uri);
       res.type("html").send(authorizePage(fields, `Authorize ${client.name} (${new URL(fields.redirect_uri).origin}) to read your own meals, nutrition totals and targets. Create a personal access token in abbl (Me → Connected tools) and enter it here. This connection cannot modify your nutrition data.`, true));
     })().catch(next);
   });
@@ -201,6 +215,7 @@ export function createOauthRouter(deps: OauthDeps, readOnly = false): Router {
       };
       const client = await store.oauthClient(fields.client_id);
       if (!client || isReadOnlyClient(client.id) !== readOnly || !client.redirectUris.includes(fields.redirect_uri)) return fail("This app is not registered.");
+      if (readOnly) allowReadOnlyCallback(res, fields.redirect_uri);
       if (!fields.state || fields.state.length > 200) return fail("The sign-in request is missing state.");
       if (fields.code_challenge_method !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(fields.code_challenge)) {
         return fail("This app must use PKCE S256.");
@@ -236,7 +251,8 @@ export function createOauthRouter(deps: OauthDeps, readOnly = false): Router {
       const target = new URL(fields.redirect_uri);
       target.searchParams.set("code", plain);
       target.searchParams.set("state", fields.state);
-      res.redirect(302, target.toString());
+      // 303 explicitly changes the browser navigation to GET; never forward the PAT body.
+      res.redirect(readOnly ? 303 : 302, target.toString());
     })().catch(next);
   });
 
