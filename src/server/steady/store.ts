@@ -28,7 +28,7 @@ export type WorkoutWrite = {
   exercises: ExerciseWrite[];
 };
 
-export type WorkoutSet = SetWrite & { id: string; setIndex: number };
+export type WorkoutSet = SetWrite & { id: string; setIndex: number; logged: boolean };
 export type WorkoutExercise = {
   id: string;
   exerciseId: string;
@@ -613,7 +613,7 @@ export class MemorySteadyStore implements SteadyStore {
         measure: info.measure,
         isCardio: info.isCardio,
         notes: exercise.notes,
-        sets: exercise.sets.map((set, setIndex) => ({ ...set, id: randomUUID(), setIndex })),
+        sets: exercise.sets.map((set, setIndex) => ({ ...set, id: randomUUID(), setIndex, logged: true })),
       };
     });
   }

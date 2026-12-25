@@ -649,9 +649,9 @@ export class PgSteadyStore implements SteadyStore {
     );
     const ids = exercises.map((exercise) => exercise.id);
     const sets = ids.length
-      ? await rows<{ id: string; session_exercise_id: string; set_index: number; weight_lb: number | null; reps: number | null; duration_sec: number | null; note: string | null }>(
+      ? await rows<{ id: string; session_exercise_id: string; set_index: number; weight_lb: number | null; reps: number | null; duration_sec: number | null; note: string | null; logged: boolean }>(
           this.db,
-          "SELECT id, session_exercise_id, set_index, weight_lb, reps, duration_sec, note FROM sets WHERE session_exercise_id = ANY($1::uuid[]) ORDER BY set_index",
+          "SELECT id, session_exercise_id, set_index, weight_lb, reps, duration_sec, note, logged_at IS NOT NULL AS logged FROM sets WHERE session_exercise_id = ANY($1::uuid[]) ORDER BY set_index",
           [ids],
         )
       : [];
@@ -678,6 +678,7 @@ export class PgSteadyStore implements SteadyStore {
           .map((set) => ({
             id: set.id,
             setIndex: set.set_index,
+            logged: set.logged,
             weightLb: set.weight_lb == null ? null : Number(set.weight_lb),
             reps: set.reps == null ? null : Number(set.reps),
             durationSec: set.duration_sec == null ? null : Number(set.duration_sec),
