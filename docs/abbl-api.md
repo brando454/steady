@@ -225,3 +225,7 @@ The connected user can revoke the read-only OAuth connection from the existing C
 ### Retrying meal creation
 
 The phone may include a UUID `requestId` in POST /meals. Generate it once per intentional log and reuse it only to retry the same request. A retry returns the current meal for that account, without replacing its items. A soft-deleted meal returns 409. The guarantee ends when the row is permanently purged. Omitting the key creates a fresh meal.
+
+## Phase 2 logging coverage
+
+`GET /days/:date` also returns `loggingStatus`: unmarked (default), in_progress, complete, partial. Authenticated app session `PUT /days/:date/status` with `{ "status": "complete" }` updates the user-reported marker, independently of nutrition. Other users and read-only grants cannot modify it. `GET /meal-history?start=YYYY-MM-DD&end=YYYY-MM-DD` returns active meals for up to 31 inclusive dates for efficient quick-add history, with no purge. The read-only MCP exposes `get_weekly_summary` with `start`; it includes all seven days, each explicit marker and meal count, null totals for missing entries, current targets, and aggregate logged totals. Complete is user-reported, not inferred, and does not establish intake if no food is logged. The original MCP tool set is unchanged.

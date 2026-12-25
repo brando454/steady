@@ -5,7 +5,7 @@ import { rateLimit } from "../auth";
 import { HttpError, cleanText } from "../util";
 import { lookupBarcode, searchRestaurants, searchUsda } from "./foods";
 import { totalNutrients } from "./nutrients";
-import type { AbblStore, AbblUser } from "./records";
+import type { AbblStore, AbblUser, LoggingStatus } from "./records";
 import {
   INVITE_TTL_MS,
   assertAdmin,
@@ -20,6 +20,7 @@ import {
   presentRecipe,
   publicUser,
   readMealMeta,
+  readLoggedDate,
   readOptionalEmail,
   readPersonName,
   readRecipeBody,
@@ -343,12 +344,32 @@ export function createAbblRouter(deps: AbblDeps): Router {
       const totals = totalNutrients(meals.flatMap((meal) => meal.items.map((item) => item.nutrients)));
       res.json({
         date: req.params.date,
+        loggingStatus: (await store.listLoggingStatuses(user.id, req.params.date, req.params.date))[0]?.status ?? "unmarked",
         targets: await store.getTargets(user.id),
         meals: meals.map(presentMeal),
         totals,
       });
     }),
   );
+
+  router.put("/days/:date/status", asyncRoute(async (req, res) => {
+    const user = await requireUser(store, req.get("authorization"));
+    const date = readLoggedDate(req.params.date, now());
+    const status = req.body?.status;
+    if (!["unmarked","in_progress","complete","partial"].includes(status)) throw new HttpError(400, "Choose a logging status");
+    res.json(await store.putLoggingStatus(user.id, date, status as LoggingStatus, now()));
+  }));
+
+  // One bounded history read for the quick-add library; no retention side effects.
+  router.get("/meal-history", asyncRoute(async (req, res) => {
+    const user = await requireUser(store, req.get("authorization"));
+    const start = readLoggedDate(req.query.start, now());
+    const end = readLoggedDate(req.query.end, now());
+    const days = (Date.parse(end) - Date.parse(start)) / 86400000;
+    if (days < 0 || days > 30) throw new HttpError(400, "Pick a range of up to 31 days");
+    const meals = await store.listMealsBetween(user.id, start, end);
+    res.json({ start, end, meals: meals.map(presentMeal) });
+  }));
 
   router.post(
     "/meals",

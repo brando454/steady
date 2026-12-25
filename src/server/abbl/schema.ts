@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS abbl_targets (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS abbl_logging_status (
+  user_id uuid NOT NULL REFERENCES abbl_users(id),
+  log_date date NOT NULL,
+  status text NOT NULL CHECK (status IN ('unmarked','in_progress','complete','partial')),
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (user_id, log_date)
+);
+
 CREATE TABLE IF NOT EXISTS abbl_recipes (
   id uuid PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES abbl_users(id),

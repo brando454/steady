@@ -81,8 +81,12 @@ const TOOLS = [
   },
 ];
 
-const READ_ONLY_NAMES = new Set(["list_meals", "get_totals", "get_targets"]);
-const READ_ONLY_TOOLS = TOOLS.filter((tool) => READ_ONLY_NAMES.has(tool.name)).map((tool) => ({
+const READ_ONLY_NAMES = new Set(["list_meals", "get_totals", "get_targets", "get_weekly_summary"]);
+const WEEKLY_TOOL = {
+  name: "get_weekly_summary", description: "Read seven civil dates starting at start (YYYY-MM-DD). Returns explicit user-reported logging status, meal count and logged totals, including missing dates as null, and current targets. Never assumes a missing or unmarked day is complete.",
+  inputSchema: { type: "object", properties: { start: { type: "string" } }, required: ["start"] },
+};
+const READ_ONLY_TOOLS = [...TOOLS.filter((tool) => READ_ONLY_NAMES.has(tool.name)), WEEKLY_TOOL].map((tool) => ({
   ...tool,
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 }));
@@ -134,6 +138,24 @@ async function callTool(store: AbblStore, user: AbblUser, clientName: string, na
   // hand-crafts a tools/call for an undisclosed tool.
   if (readOnly && !READ_ONLY_NAMES.has(name)) throw new HttpError(403, "This connection is read-only");
   if (!readOnly) await store.purgeDeletedMeals(now);
+  if (name === "get_weekly_summary" && readOnly) {
+    const start = readLoggedDate(args.start, now);
+    const dates = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(start) + i * 86400000).toISOString().slice(0, 10));
+    const end = readLoggedDate(dates[6], now);
+    const [meals, statusRows, targets] = await Promise.all([
+      store.listMealsBetween(user.id, start, end), store.listLoggingStatuses(user.id, start, end), store.getTargets(user.id),
+    ]);
+    const byDate = new Map(statusRows.map(row => [row.date, row]));
+    const days = dates.map(date => {
+      const entries = meals.filter(meal => meal.date === date);
+      const marker = byDate.get(date);
+      return { date, loggingStatus: marker?.status ?? "unmarked", statusUpdatedAt: marker?.updatedAt ?? null, mealCount: entries.length,
+        totals: entries.length ? totalNutrients(entries.flatMap(meal => meal.items.map(item => item.nutrients))) : null };
+    });
+    return { start, end, targets, days, daysWithEntries: days.filter(day => day.mealCount > 0).length,
+      reportedCompleteDays: days.filter(day => day.loggingStatus === "complete").length,
+      mealCount: meals.length, totals: meals.length ? totalNutrients(meals.flatMap(meal => meal.items.map(item => item.nutrients))) : null };
+  }
   if (name === "log_meal") {
     const meal = await store.insertMeal(user.id, mealFromTool(args, now, clientName));
     await audit(store, { userId: user.id, action: "log_meal", mealId: meal.id, clientName }, now);
