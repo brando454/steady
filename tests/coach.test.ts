@@ -37,3 +37,27 @@ test("Coach route rejects anonymous and invalid sessions before calling AI", asy
     }
   } finally { server.close(); }
 });
+
+test("Coach keeps the prior offer separate from the current question and calendar", async () => {
+  const records = "Today Sunday\nQueue Thursday todo\nTomorrow Monday";
+  const question = "What do you have in mind?";
+  const prior = "Try a warm-up.\nUse the first lift.";
+  const context = records + "\nRecent chat\nMe: Tomorrow?\nCoach: " + prior;
+  await coachReply({approved:true,context,question}, async (_, options) => {
+    const {messages} = JSON.parse(String(options?.body));
+    assert.deepEqual(messages.map((m:{role:string})=>m.role), ["system","user","assistant","user"]);
+    assert.equal(messages[2].content, prior);
+    assert.deepEqual(JSON.parse(messages[3].content), {records,question});
+    assert.match(messages[0].content, /weekday template/);
+    return Response.json({choices:[{message:{content:"Example"}}]});
+  }, env);
+});
+
+test("Removing context leaves only the current question", async () => {
+  await coachReply({...body,context:""}, async (_, options) => {
+    const {messages} = JSON.parse(String(options?.body));
+    assert.equal(messages.length,2);
+    assert.deepEqual(JSON.parse(messages[1].content),{records:"",question:body.question});
+    return Response.json({choices:[{message:{content:"Example"}}]});
+  },env);
+});
