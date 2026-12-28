@@ -21,20 +21,71 @@ final class UnifiedTests: XCTestCase {
     }
   }
 
-  @MainActor func testReviewAndClear() {
+  @MainActor func testDirectSendAndFollowUp() async {
     let chat = CoachStore()
-    chat.draft = "How was my week?"
-    chat.send(APIClient())
+    var calls = 0
+    chat.draft = "Gym tomorrow?"
     XCTAssertFalse(chat.busy)
-    chat.history = [.init(question: "Previous", reply: "Answer")]
-    chat.review("Two sessions")
-    XCTAssertTrue(chat.reviewing && chat.context.contains("Answer"))
-    chat.context = ""
-    XCTAssertTrue(chat.valid)
-    chat.draft = String(repeating: "x", count: 2001)
-    XCTAssertFalse(chat.valid)
+    XCTAssertEqual(calls, 0)
+    let task = chat.send(automatic: true, facts: { topics in
+      XCTAssertEqual(topics, [.training])
+      return "Local gym plan"
+    }) { question, details in
+      calls += 1
+      XCTAssertEqual(question, "Gym tomorrow?")
+      XCTAssertEqual(details, "Local gym plan")
+      return "Try a warm-up"
+    }
+    XCTAssertEqual(chat.pending, "Gym tomorrow?")
+    XCTAssertTrue(chat.draft.isEmpty)
+    chat.draft = "What do you have in mind?"
+    XCTAssertNil(chat.send(automatic:true, facts:{ _ in "" }) { _,_ in XCTFail(); return "" })
+    await task?.value
+    XCTAssertEqual(calls,1)
+    XCTAssertEqual(chat.draft,"What do you have in mind?")
+    await chat.send(automatic:true, facts:{ topics in
+      XCTAssertEqual(topics,[.training])
+      return "Updated gym plan"
+    }) { _, details in
+      XCTAssertTrue(details.contains("Updated gym plan\nRecent chat\nMe: Gym tomorrow?\nCoach: Try a warm-up"))
+      return "An example"
+    }?.value
     chat.clear()
-    XCTAssertTrue(chat.history.isEmpty && chat.draft.isEmpty && chat.context.isEmpty && !chat.reviewing)
+    XCTAssertTrue(chat.history.isEmpty && chat.draft.isEmpty && !chat.busy)
+  }
+
+  @MainActor func testPrivateSendStaysOutOfFutureContext() async {
+    let chat = CoachStore()
+    chat.history = [.init(question:"Previous", reply:"Answer")]
+    chat.draft = "Private"
+    await chat.send(automatic:false, facts:{ _ in XCTFail(); return "Records" }) { _, details in
+      XCTAssertEqual(details,"")
+      return "Private response"
+    }?.value
+    XCTAssertEqual(chat.history.count,2)
+    XCTAssertEqual(chat.payload("Plans", automatic:true),"Plans")
+  }
+
+  @MainActor func testFailedSendAndValidation() async {
+    let chat = CoachStore()
+    for invalid in ["  ",String(repeating:"x",count:2001)] {
+      chat.draft = invalid
+      XCTAssertFalse(chat.valid)
+      XCTAssertNil(chat.send(automatic:true, facts:{ _ in XCTFail(); return "" }) { _,_ in XCTFail(); return "" })
+    }
+    chat.draft = "Try again"
+    await chat.send(automatic:true,facts:{ _ in "" }) { _,_ in throw APIError.offline }?.value
+    XCTAssertEqual(chat.draft,"Try again")
+    XCTAssertTrue(chat.history.isEmpty && !chat.busy)
+    XCTAssertNotNil(chat.error)
+  }
+
+  func testTopicSelection() {
+    XCTAssertEqual(CoachFacts.topics("What can I eat?",previous:[.training]),[.food])
+    XCTAssertEqual(CoachFacts.topics("How is my weight trending?",previous:[]),[.body])
+    XCTAssertEqual(CoachFacts.topics("What weight for bench press?",previous:[]),[.training])
+    XCTAssertEqual(CoachFacts.topics("Protein after my workout?",previous:[]),[.training,.food])
+    XCTAssertEqual(CoachFacts.topics("Hello",previous:[]),[])
   }
 
   func testExcludePlannedAndSkipped() {
@@ -69,8 +120,8 @@ final class UnifiedTests: XCTestCase {
   @MainActor func testFollowUpPreservesLatestTurnAndLimits() {
     let chat = CoachStore()
     chat.history = [.init(question:"Plan?",reply:"Start with a warm-up.")]
-    chat.review(String(repeating:"A",count:9000))
-    XCTAssertLessThanOrEqual(chat.context.utf16.count,8000)
-    XCTAssertTrue(chat.context.hasSuffix("\nRecent chat\nMe: Plan?\nCoach: Start with a warm-up."))
+    let context = chat.payload(String(repeating:"A",count:9000), automatic:true)
+    XCTAssertLessThanOrEqual(context.utf16.count,8000)
+    XCTAssertTrue(context.hasSuffix("\nRecent chat\nMe: Plan?\nCoach: Start with a warm-up."))
   }
 }
