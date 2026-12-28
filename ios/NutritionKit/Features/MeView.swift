@@ -29,7 +29,7 @@ struct MeView: View {
 
     var body: some View {
         TrackedScroll(tab: .me, scrollTo: model.highlightFamily ? "family" : nil) {
-            ABHeader(title: "Me", subtitle: "abbl · targets and preferences.")
+            ABHeader(title: "Nutrition", subtitle: "Targets and preferences")
             HStack(alignment: .center, spacing: 8) {
                 ABCaption(text: "Daily targets")
                 Spacer(minLength: 8)

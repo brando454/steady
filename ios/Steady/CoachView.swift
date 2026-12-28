@@ -99,7 +99,7 @@ enum CoachFacts {
     if let weight = model.weights?.average { lines.append("Average weight: \(Format.qty(weight)) lb.") }
     if let session = model.session {
       lines.append("Selected workout: \(session.name), started \(session.startedAt). Logged sets only:")
-      for exercise in session.exercises {
+      for exercise in session.exercises where exercise.skipped != true {
         let sets = logged(exercise.sets)
         if !sets.isEmpty { lines.append(exercise.name + " — " + sets.map(\.label).joined(separator: ", ")) }
       }
@@ -129,6 +129,7 @@ struct CoachView: View {
           }.accessibilityLabel("Settings")
         }
         hero
+        BannerText(text: model.banner)
         DailyStrip()
         insights
         Card {

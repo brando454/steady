@@ -369,7 +369,7 @@ final class AppModel: ObservableObject {
         await openCatchUp(date: target?.date ?? localDayString(), fromReminder: true)
     }
 
-    private var hasMealDraft: Bool {
+    var hasMealDraft: Bool {
         !composerItems.isEmpty || !composerQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty
     }
 
@@ -1021,6 +1021,7 @@ final class AppModel: ObservableObject {
     }
 
     func shiftViewDay(_ delta: Int) {
+        guard !hasMealDraft else { toast("Finish your current meal in Log before switching days."); return }
         guard let date = Calendar.current.date(byAdding: .day, value: delta, to: dateFrom(day: viewDay, time: "12:00")) else { return }
         let next = localDayString(date)
         if next > localDayString() { return }

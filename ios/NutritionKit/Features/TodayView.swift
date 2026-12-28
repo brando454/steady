@@ -167,25 +167,17 @@ struct TodayView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("abbl")
-                    .font(.abblCallout.weight(.medium))
-                    .tracking(2)
-                    .foregroundStyle(Color.abblDeep)
+            HStack {
+                Text("Eat").font(.system(.largeTitle, design: .serif))
                 Spacer()
-                if model.demoMode {
-                    Text("Demo")
-                        .font(.abblFootnote)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(Color.abblTrack, in: Capsule())
-                        .foregroundStyle(Color.abblSecondary)
+                Button {
+                    if model.hasMealDraft { model.noteTab(.log) }
+                    else { model.chooseMealSlot(.current()) }
+                } label: {
+                    Label(model.hasMealDraft ? "Resume meal" : model.viewingToday ? "Log " + MealSlot.current().title.lowercased() : "Log food", systemImage: "plus")
+                        .font(.subheadline.bold()).padding(.horizontal, 14).frame(minHeight: 44)
+                        .foregroundStyle(Color.abblOnAccent).background(Color.abblAccent, in: Capsule())
                 }
-            }
-            if model.healthEnabled {
-                Text("♡ Writing to Apple Health")
-                    .font(.abblFootnote)
-                    .foregroundStyle(Color.abblTertiary)
             }
             HStack {
                 Button { model.shiftViewDay(-1) } label: {
@@ -194,7 +186,7 @@ struct TodayView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Previous day")
                 Spacer()
-                Button { showDayPicker = true } label: {
+                Button { if model.hasMealDraft { model.toast("Finish your current meal in Log first.") } else { showDayPicker = true } } label: {
                     VStack(spacing: 0) {
                         Text(model.viewingToday ? "Today" : dayStamp(model.viewDay))
                             .font(.abblTitle3.weight(.light))
@@ -221,6 +213,7 @@ struct TodayView: View {
                         .foregroundStyle(Color.abblWarning)
                     Spacer()
                     Button("Back to today") {
+                        guard !model.hasMealDraft else { model.toast("Finish your current meal in Log first."); return }
                         model.viewDay = localDayString()
                         Task { await model.refreshDay() }
                     }
@@ -231,10 +224,34 @@ struct TodayView: View {
                 .padding(.horizontal, 12)
                 .background(Color.abblWarningSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            Text("Hi \(model.greetingName)")
-                .font(.abblTitle.weight(.light))
-                .foregroundStyle(Color.abblText)
+            HStack(spacing: 0) {
+                ForEach(week, id: \.self) { date in
+                    let key = localDayString(date)
+                    let selected = key == model.viewDay
+                    Button {
+                        let delta = Calendar.current.dateComponents([.day], from: dateFrom(day: model.viewDay, time: "12:00"), to: date).day ?? 0
+                        model.shiftViewDay(delta)
+                    } label: {
+                        VStack(spacing: 3) {
+                            Text(date.formatted(.dateTime.weekday(.narrow))).font(.caption)
+                            Text(date.formatted(.dateTime.day())).font(.subheadline.bold())
+                        }.frame(maxWidth: .infinity, minHeight: 49)
+                            .foregroundStyle(selected ? Color.abblOnAccent : Color.abblText)
+                            .background(selected ? Color.abblDeep : Color.clear, in: Capsule())
+                    }.disabled(key > localDayString())
+                        .opacity(key > localDayString() ? 0.35 : 1)
+                        .accessibilityLabel(date.formatted(date: .long, time: .omitted))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
         }
+    }
+
+    private var week: [Date] {
+        let calendar = Calendar.current
+        let day = dateFrom(day: model.viewDay, time: "12:00")
+        let offset = (calendar.component(.weekday, from: day) + 5) % 7
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0-offset, to: day) }
     }
 
     private func stat(_ value: String, _ caption: String) -> some View {
@@ -620,7 +637,7 @@ struct MealEditor: View {
                         .foregroundStyle(Color.abblSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Button { showDayPicker = true } label: {
+                Button { if model.hasMealDraft { model.toast("Finish your current meal in Log first.") } else { showDayPicker = true } } label: {
                     HStack {
                         Text("Date").font(.abblCallout)
                         Spacer()

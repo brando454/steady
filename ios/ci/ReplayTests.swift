@@ -26,6 +26,9 @@ private final class Fixture: URLProtocol {
       }
     }
     let body = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    if url.path == "/api/coach" {
+      precondition(request.httpMethod == "POST" && request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
+    }
     Self.calls.append((url.path, body))
     let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -40,6 +43,14 @@ struct ReplayTests {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [Fixture.self]
     let client = APIClient(transport: URLSession(configuration: config))
+    client.token = "fixture"
+    Fixture.responseData = Data(#"{"reply":"Hello"}"#.utf8)
+    let answer = try await client.askCoach(question: "Hello?", context: "")
+    let (path, body) = Fixture.calls[0]
+    precondition(answer == "Hello" && path == "/api/coach" && body.count == 3)
+    precondition(body["approved"] as? Bool == true && body["question"] as? String == "Hello?" && body["context"] as? String == "")
+    Fixture.calls = []
+    print("Passed authenticated Coach request with context removed")
     let start = "2026-12-21T06:30:00Z"
     let logged = "2026-12-21T06:40:00Z"
     let end = "2026-12-21T06:55:00Z"

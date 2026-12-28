@@ -43,6 +43,7 @@ final class AppModel: ObservableObject {
   @Published var unlocked = false
   @Published var booting = true
   @Published var online = true
+  @Published var progressSection = 2
   @Published var tab: AppTab = .coach
   @Published var civilToday = Boise.civil()
   @Published var today: Today?
@@ -178,6 +179,8 @@ final class AppModel: ObservableObject {
     restEnds = nil
     api.token = nil
     KeychainStore.clear()
+    UserDefaults.standard.removeObject(forKey: "coach.goal")
+    tab = .coach
     unlocked = false
     glucoseTask?.cancel()
   }
@@ -188,7 +191,8 @@ final class AppModel: ObservableObject {
     case "coach": tab = .coach
     case "move": tab = .move
     case "workout", "workouts": tab = .workout
-    case "weight", "progress": tab = .weight
+    case "weight": progressSection = 2; tab = .weight
+    case "progress": tab = .weight
     default: tab = .today
     }
   }

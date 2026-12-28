@@ -1,9 +1,11 @@
+import NutritionKit
 import SwiftUI
 import UIKit
 
 struct TodayView: View {
   @EnvironmentObject private var model: AppModel
-      @State private var showSettings = false
+  @EnvironmentObject private var food: NutritionBridge
+  @State private var showSettings = false
       @State private var showNote = false
       @State private var noteDraft = ""
       @State private var showQuick = false
@@ -73,8 +75,22 @@ struct TodayView: View {
             QuietButton(title: "This week") { model.tab = .workout }
           }
         }
+        Card {
+          HStack {
+            Label("Nutrition", systemImage: "fork.knife").font(.headline)
+            Spacer()
+            Button(food.owner == nil ? "Connect Eat" : "Log food") {
+              food.logMeal()
+              model.tab = .eat
+            }.frame(minHeight: 44)
+          }
+          if let day = food.today {
+            ProgressView("Protein · \(day.protein) of \(food.protein) g",
+                         value: min(1, Double(day.protein) / Double(max(1, food.protein))))
+          }
+          AskCoach(prompt: "How does my nutrition fit today's training?")
+        }
         WaterCard()
-        AskCoach(prompt: "How does my nutrition fit today's training?")
         Card {
           HStack(alignment: .firstTextBaseline) {
             Text("GLUCOSE TODAY")
@@ -96,7 +112,7 @@ struct TodayView: View {
           }
         }
         if let behind = model.coverage?.groups.filter(\.behind).prefix(3), !behind.isEmpty {
-          Button { model.tab = .weight } label: {
+          Button { model.progressSection = 1; model.tab = .weight } label: {
             Card {
               Text("COVERAGE")
                 .font(.system(size: 12, weight: .semibold))

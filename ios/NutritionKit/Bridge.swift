@@ -38,6 +38,15 @@ public struct FoodSummary: Identifiable, Equatable {
         let first = Calendar.current.date(byAdding: .day, value: 1-count, to: Date()) ?? Date()
         return (days ?? []).filter { $0.id >= localDayString(first) && $0.id <= localDayString() }
     }
+    public func logMeal() {
+        guard model.phase == .ready else { return }
+        if model.hasMealDraft { model.noteTab(.log); return }
+        if !model.viewingToday {
+            model.viewDay = localDayString()
+            Task { await model.refreshDay() }
+        }
+        model.chooseMealSlot(.current())
+    }
     public func disconnect() {
         revision += 1
         KeychainStore().clear()

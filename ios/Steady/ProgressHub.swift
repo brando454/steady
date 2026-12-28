@@ -15,7 +15,10 @@ struct DailyStrip: View {
   }
 
   private func metric(_ title: String, _ value: String?, _ unit: String, _ tab: AppTab) -> some View {
-    Button { model.tab = tab } label: {
+    Button {
+      if tab == .weight { model.progressSection = 2 }
+      model.tab = tab
+    } label: {
       VStack(alignment: .leading, spacing: 4) {
         Text(title.uppercased()).font(.caption2.bold())
         Text(value ?? "—").font(.title3.bold()).foregroundStyle(Theme.text)
@@ -76,7 +79,7 @@ enum Reports {
 struct ProgressHub: View {
   @EnvironmentObject private var model: AppModel
   @EnvironmentObject private var food: NutritionBridge
-  @State private var section = 2
+  private var section: Int { model.progressSection }
   @State private var range = 7
   var body: some View {
     VStack(spacing: 10) {
@@ -89,7 +92,7 @@ struct ProgressHub: View {
           }
         }
       }.padding(.horizontal).padding(.top)
-      Picker("Progress", selection: $section) {
+      Picker("Progress", selection: $model.progressSection) {
         Text("Nutrition").tag(0)
         Text("Training").tag(1)
         Text("Body").tag(2)
