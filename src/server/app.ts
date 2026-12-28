@@ -1,3 +1,4 @@
+import { coachReply } from "./coach";
 import fs from "fs";
 import path from "path";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -216,6 +217,14 @@ export function createApp(passcode: string) {
   });
 
   attachSteadyTokens(app, steady);
+
+  app.post("/api/coach", asyncRoute(async (req, res) => {
+    if (!bearerToken(req.get("authorization"))) {
+      res.status(401).json({ error: "Sign in to Steady" });
+      return;
+    }
+    res.json(await coachReply(req.body));
+  }));
 
   app.get("/api/today", asyncRoute(async (_req, res) => res.json(await getToday())));
   app.put("/api/today/note", asyncRoute(async (req, res) => res.json(await saveDayNote(req.body?.date, req.body?.note))));
