@@ -216,11 +216,12 @@ struct SlimTabs: View {
         } label: {
           VStack(spacing: 3) {
             if item == .coach {
-              Circle().fill(Theme.accent).frame(width: 53, height: 53)
-                .overlay(Image(systemName: "sparkles").font(.title2).foregroundStyle(Theme.onAccent))
+              Circle().fill(selected ? Theme.accent : Theme.accentSoft).frame(width: 50, height: 50)
+                .overlay(Image(systemName: "sparkles").font(.title2).foregroundStyle(selected ? Theme.onAccent : Theme.accent))
                 .overlay(Circle().stroke(Theme.bg, lineWidth: 4))
                 .shadow(color: Theme.accent.opacity(0.22), radius: 5, y: 3)
-                .padding(.top, -20)
+                .offset(y: -12)
+                .frame(height: 30)
             } else {
               Image(systemName: icons[item] ?? "circle").font(.system(size: 20, weight: selected ? .semibold : .regular)).frame(height: 30)
             }
@@ -229,10 +230,12 @@ struct SlimTabs: View {
           .foregroundStyle(selected ? Theme.accent : Theme.muted)
           .frame(maxWidth: .infinity, minHeight: 54)
           .background(selected && item != .coach ? Theme.accentSoft : Color.clear, in: Capsule())
+          .padding(.top, 19)
           .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
       }
-    }.padding(5).background(.regularMaterial, in: Capsule())
-      .overlay(Capsule().stroke(Theme.line)).padding(.horizontal, 10).padding(.top, 19).padding(.bottom, 4)
+    }.padding(5).background {
+      Capsule().fill(.regularMaterial).overlay(Capsule().strokeBorder(Theme.line)).padding(.top, 19)
+    }.padding(.horizontal, 10).padding(.bottom, 4)
   }
 }

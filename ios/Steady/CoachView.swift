@@ -26,8 +26,19 @@ import NutritionKit
   }
 
   func review(_ summary: String) {
-    let conversation = history.suffix(3).map { "Me: \($0.question)\nCoach: \($0.reply)" }.joined(separator: "\n")
-    context = summary + (conversation.isEmpty ? "" : "\nRecent chat\n" + String(conversation.suffix(3000)))
+    // Keep the newest complete exchanges together within the reviewed payload.
+    var turns: [String] = []
+    for item in history.suffix(3).reversed() {
+      let pair = "Me: \(item.question.prefix(500))\nCoach: \(item.reply.prefix(1800))"
+      guard ([pair] + turns).joined(separator: "\n").utf16.count <= 4200 else { break }
+      turns.insert(pair, at: 0)
+    }
+    let chat = turns.isEmpty ? "" : "\nRecent chat\n" + turns.joined(separator: "\n")
+    context = summary
+    if context.utf16.count + chat.utf16.count > 8000 {
+      context = String(decoding: context.utf16.prefix(7980 - chat.utf16.count), as: UTF16.self) + "…"
+    }
+    context += chat
     reviewing = true
   }
 
@@ -77,13 +88,60 @@ enum CoachFacts {
     rows.filter { $0.loggedAt != nil && $0.skipped != true }
   }
 
+  struct Schedule {
+    let weekday: String
+    let date: String
+    let template: ProgramDay?
+    var label: String { "\(weekday) \(date)" }
+  }
+
+  static func schedule(_ program: Program?, on date: Date, offset: Int) -> Schedule {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = Boise.zone
+    let day = calendar.date(byAdding: .day, value: offset, to: date) ?? date
+    let name = DateFormatter()
+    name.locale = Locale(identifier: "en_US_POSIX")
+    name.timeZone = Boise.zone
+    name.dateFormat = "EEEE"
+    let weekday = name.string(from: day)
+    let matches = program?.days.filter {
+      $0.name.split(whereSeparator: { !$0.isLetter }).first?.lowercased() == weekday.lowercased()
+    } ?? []
+    return Schedule(weekday: weekday, date: Boise.civil(day), template: matches.count == 1 ? matches.first : nil)
+  }
+
+  static func itinerary(_ program: Program?, now: Date, queued: String?) -> [String] {
+    var lines: [String] = []
+    for offset in 0...1 {
+      let day = schedule(program, on: now, offset: offset)
+      let when = offset == 0 ? "Today" : "Tomorrow"
+      lines.append("\(when) · \(day.label) · usual plan: \(day.template?.name ?? "unconfirmed").")
+      if let plan = day.template {
+        for lift in plan.exercises.prefix(10) {
+          let last = lift.lastWeightLb.map { " (last logged \(Format.qty($0)) lb)" } ?? ""
+          lines.append("• \(lift.name) · \(lift.sets) × \(lift.repsLabel)\(last)")
+        }
+      }
+    }
+    if let queued { lines.append("Workout queue only, unscheduled: \(queued).") }
+    return lines
+  }
+
   @MainActor static func summary(_ model: AppModel, _ food: NutritionBridge, goal: String) -> String {
-    var lines = ["Today \(model.civilToday)"]
-    if !goal.isEmpty { lines.append("My goal: \(goal)") }
-    if let today = model.today, today.date == model.civilToday {
+    let now = Date()
+    let today = model.today.flatMap { $0.date == Boise.civil(now) ? $0 : nil }
+    let next = today?.suggestion
+    var lines = itinerary(model.program, now: now, queued: next?.status == "todo" ? next?.name : nil)
+    if !goal.isEmpty { lines.append("My goal: \(goal.prefix(500))") }
+    if let today {
       lines.append("Training this week: \(today.weekDone) of \(today.weekTotal).")
-      if let next = today.suggestion {
-        lines.append("Workout: \(next.name), \(next.completedToday ? "completed" : next.status).")
+      if let next, next.completedToday || next.status == "in_progress" {
+        lines.append("\(next.completedToday ? "Completed today" : "In progress"): \(next.name)")
+      }
+    }
+    if let recent = model.history {
+      for row in Reports.workouts(recent, days: 14).prefix(4) {
+        lines.append("Finished \(row.date) · \(row.name) · \(row.prCount) PRs")
       }
     }
     if let log = food.today {
@@ -115,6 +173,7 @@ struct CoachView: View {
   @AppStorage("coach.goal") private var goal = ""
   @State private var settings = false
   @State private var details = false
+  @State private var showContext = false
   private var summary: String { CoachFacts.summary(model, food, goal: goal) }
   private var today: Today? { model.today?.date == model.civilToday ? model.today : nil }
 
@@ -157,13 +216,16 @@ struct CoachView: View {
         }
         if coach.busy { ProgressView("Thinking…").id("busy") }
       }
+      .onAppear {
+        if let id = coach.history.last?.id { proxy.scrollTo(id, anchor: .top) }
+      }
       .onChange(of: coach.history.last?.id) { _, id in
         if let id { withAnimation { proxy.scrollTo(id, anchor: .top) } }
       }
       .onChange(of: coach.busy) { _, busy in if busy { proxy.scrollTo("busy") } }
     }
     .safeAreaInset(edge: .bottom) { composer }
-    .sheet(isPresented: $coach.reviewing) { review }
+    .sheet(isPresented: $coach.reviewing, onDismiss: { showContext = false }) { review }
     .sheet(isPresented: $settings) { SettingsView() }
     .task { await model.loadHistory() }
   }
@@ -175,6 +237,9 @@ struct CoachView: View {
       if let next = today?.suggestion {
         let active = next.status == "in_progress"
         Text(next.name).font(.headline)
+        if !active && !next.completedToday {
+          Text("Next unfinished workout").font(.subheadline)
+        }
         Button {
           if let id = next.sessionId, next.completedToday || active { model.showFinishedWorkout(id) }
           else if next.completedToday { model.tab = .workout }
@@ -200,6 +265,18 @@ struct CoachView: View {
   private var insights: some View {
     Card {
       Text("What I noticed").font(.system(.title2, design: .serif))
+      let tomorrow = CoachFacts.schedule(model.program, on: Date(), offset: 1)
+      if let plan = tomorrow.template {
+        VStack(alignment: .leading, spacing: 5) {
+          Text("Tomorrow’s usual session").font(.caption.bold()).foregroundStyle(Theme.muted)
+          Text(plan.name).font(.headline)
+          Text(plan.exercises.prefix(3).map(\.name).joined(separator: " · ")).font(.subheadline)
+          Button("Plan my warm-up") {
+            coach.draft = "Give me a five-minute warm-up for tomorrow’s \(plan.name), including ramp sets for the first lift."
+            coach.review(summary)
+          }.frame(minHeight: 44)
+        }
+      }
       if let log = food.today {
         let gap = food.protein - log.protein
         Text(log.meals == 0 ? "No meals logged yet today." : gap > 0 ? "\(gap) g left to your protein target across today’s remaining meals." : "You’ve logged your protein target for today.")
@@ -223,7 +300,7 @@ struct CoachView: View {
   }
 
   private func suggestion(_ title: String, _ prompt: String) -> some View {
-    Button(title) { coach.draft = prompt }.font(.subheadline.bold()).padding(12)
+    Button(title) { coach.draft = prompt; coach.review(summary) }.disabled(coach.busy).font(.subheadline.bold()).padding(12)
       .background(Theme.accentSoft, in: Capsule())
   }
 
@@ -232,29 +309,44 @@ struct CoachView: View {
       if let error = coach.error { Text(error).font(.caption).foregroundStyle(Theme.danger) }
       HStack {
         TextField("Ask Coach…", text: $coach.draft, axis: .vertical).lineLimit(1...4)
-        Button("Review") { coach.review(summary) }.font(.headline)
+        Button { coach.review(summary) } label: {
+          Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44)
+        }.accessibilityLabel("Review before sending")
           .disabled(coach.busy || coach.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-      }.padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 24))
+      }.padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 4).background(Theme.card, in: RoundedRectangle(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24).stroke(Theme.line))
     }.padding(.horizontal).padding(.vertical, 5).background(Theme.bg)
   }
 
   private var review: some View {
     NavigationStack {
-      Form {
-        Section("Your question · \(coach.draft.utf16.count)/2000") {
-          TextField("Question", text: $coach.draft, axis: .vertical)
-        }
-        Section("Optional context · \(coach.context.utf16.count)/8000") {
-          TextEditor(text: $coach.context).frame(minHeight: 240)
-          Button("Remove context") { coach.context = "" }
-        }
-        Section {
-          Text("Only the text above goes to Steady’s AI provider. Check for anything you’d like to remove. Replies can be wrong and can’t change your logs.").font(.footnote)
-          Button("Send to AI") { coach.send(model.api) }.disabled(!coach.valid)
-        }
-      }.navigationTitle("Review message").navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("Cancel") { coach.reviewing = false } }
-    }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          TextField("Ask Coach", text: $coach.draft, axis: .vertical)
+            .font(.title3).padding().background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
+          if coach.draft.utf16.count > 2000 { Text("Shorten your question to 2,000 characters.").foregroundStyle(Theme.danger) }
+          if !coach.context.isEmpty || showContext {
+            DisclosureGroup("Review or edit what’s shared", isExpanded: $showContext) {
+              TextField("Optional details", text: $coach.context, axis: .vertical)
+                .font(.subheadline).padding(.vertical, 10)
+            }
+            Text("Includes available training, nutrition, weight, goals and recent chat.").font(.footnote).foregroundStyle(Theme.muted)
+            Button("Remove all details") { coach.context = ""; showContext = false }
+          } else {
+            Text("Only your question will be shared.").font(.footnote)
+            Button("Restore details") { coach.review(summary) }
+          }
+          if coach.context.utf16.count > 8000 { Text("Shorten details to 8,000 characters.").foregroundStyle(Theme.danger) }
+        }.padding(20)
+      }
+      .safeAreaInset(edge: .bottom) {
+        PrimaryButton(title: coach.context.isEmpty ? "Send question to AI" : "Send with details to AI", enabled: coach.valid) {
+          coach.send(model.api)
+        }.padding().background(Theme.bg)
+      }
+      .background(Theme.bg)
+      .navigationTitle("Ask Coach").navigationBarTitleDisplayMode(.inline)
+      .toolbar { Button("Cancel") { coach.reviewing = false } }
+    }.presentationDetents(showContext ? [.large] : [.medium, .large])
   }
 }

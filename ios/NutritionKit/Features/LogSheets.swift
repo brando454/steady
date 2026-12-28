@@ -97,7 +97,6 @@ struct AddFoodSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SheetHeader(title: "Add food", onDone: finish)
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(Color.abblSecondary)
@@ -132,10 +131,27 @@ struct AddFoodSheet: View {
                         searchRow(hit)
                     }
                 }
-                ThisMealStrip()
             }
-            .padding(.bottom, 12)
+            .frame(maxWidth: 600, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SheetHeader(title: "Add food", onDone: finish)
+                .frame(maxWidth: 600)
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .background(Color.abblBackground)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ThisMealStrip()
+                .frame(maxWidth: 600)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .background(Color.abblBackground)
+        }
+        .background(Color.abblBackground)
     }
 
     private var recentBlock: some View {
@@ -185,7 +201,7 @@ struct AddFoodSheet: View {
                 Text("Fiber: not listed")
                     .font(.abblFootnote)
                     .foregroundStyle(Color.abblWarning)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 6)
                     .padding(.bottom, 6)
             }
             Divider()
@@ -213,11 +229,11 @@ struct AddFoodSheet: View {
                     .foregroundStyle(added ? Color.abblDeep : Color.abblText)
             }
             .buttonStyle(.plain)
+            .layoutPriority(1)
             .disabled(added)
             .accessibilityLabel(added ? "\(title) added" : "Add \(title)")
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 6)
+        .padding(.horizontal, 6)
         .padding(.vertical, 4)
     }
 
