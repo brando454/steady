@@ -19,7 +19,7 @@ struct TodayView: View {
         QuietButton(title: "Settings") { showSettings = true }
       }
       Text(model.today?.greeting ?? "Today")
-        .font(.system(size: 22, weight: .semibold))
+        .font(.system(.largeTitle, design: .serif))
         .foregroundStyle(Theme.text)
         .padding(.bottom, 4)
       if let goal = model.today?.weekGoal {
@@ -30,26 +30,7 @@ struct TodayView: View {
         DeloadNote(deload: deload)
       }
       if let today = model.today {
-        Card {
-          HStack(alignment: .firstTextBaseline) {
-            Text("GLUCOSE TODAY")
-              .font(.system(size: 12, weight: .semibold))
-              .tracking(0.8)
-              .foregroundStyle(Theme.muted)
-            Spacer()
-            if let reading = model.glucose, reading.shows, let mgdl = reading.mgdl {
-              Text("\(Int(mgdl.rounded())) mg/dL")
-                .font(.system(size: 15, weight: .semibold))
-            }
-          }
-          if let glucose = today.glucoseDay, !glucose.points.isEmpty {
-            DayGlucoseChart(day: glucose, framed: false)
-          } else {
-            Text("Glucose unavailable")
-              .font(.system(size: 15))
-              .foregroundStyle(Theme.muted)
-          }
-        }
+        DailyStrip()
         if let suggestion = today.suggestion {
           if suggestion.completedToday {
             CompletedTodayCard(suggestion: suggestion) {
@@ -90,6 +71,28 @@ struct TodayView: View {
           Card {
             Text("This week's workouts are done.").font(.system(size: 15, weight: .semibold))
             QuietButton(title: "This week") { model.tab = .workout }
+          }
+        }
+        WaterCard()
+        AskCoach(prompt: "How does my nutrition fit today's training?")
+        Card {
+          HStack(alignment: .firstTextBaseline) {
+            Text("GLUCOSE TODAY")
+              .font(.system(size: 12, weight: .semibold))
+              .tracking(0.8)
+              .foregroundStyle(Theme.muted)
+            Spacer()
+            if let reading = model.glucose, reading.shows, let mgdl = reading.mgdl {
+              Text("\(Int(mgdl.rounded())) mg/dL")
+                .font(.system(size: 15, weight: .semibold))
+            }
+          }
+          if let glucose = today.glucoseDay, !glucose.points.isEmpty {
+            DayGlucoseChart(day: glucose, framed: false)
+          } else {
+            Text("Glucose unavailable")
+              .font(.system(size: 15))
+              .foregroundStyle(Theme.muted)
           }
         }
         if let behind = model.coverage?.groups.filter(\.behind).prefix(3), !behind.isEmpty {

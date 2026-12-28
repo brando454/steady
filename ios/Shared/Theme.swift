@@ -2,21 +2,21 @@ import SwiftUI
 import UIKit
 
 enum Theme {
-  static let bg = adaptive(0xEEF2F6, 0x0E141B)
-  static let card = adaptive(0xFFFFFF, 0x18222E)
-  static let text = adaptive(0x1A2332, 0xE7EEF6)
-  static let muted = adaptive(0x3E4C5E, 0xA8B6C6)
-  static let line = adaptive(0xD5DEE8, 0x2C3B4C)
-  static let accent = adaptive(0x1F5BD8, 0x8EB6FF)
-  static let accentSoft = adaptive(0xE7EFFF, 0x1C2C44)
-  static let onAccent = adaptive(0xFFFFFF, 0x0E141B)
-  static let fill = adaptive(0xE6EDF5, 0x243140)
+  static let bg = adaptive(0xF9F7F2, 0x121B16)
+  static let card = adaptive(0xFFFFFF, 0x1F2B24)
+  static let text = adaptive(0x242A25, 0xECF2EB)
+  static let muted = adaptive(0x626A61, 0xB6C4B9)
+  static let line = adaptive(0xE5E4DB, 0x37473D)
+  static let accent = adaptive(0x35634E, 0xA4D6B7)
+  static let accentSoft = adaptive(0xE7EFE7, 0x253D30)
+  static let onAccent = adaptive(0xFFFFFF, 0x121B16)
+  static let fill = adaptive(0xF0EEE6, 0x2A382F)
   static let ok = adaptive(0x0D6B40, 0x8EE0B5)
   static let danger = adaptive(0x9D2C22, 0xFFB4AB)
   static let warn = adaptive(0x8A5600, 0xF0C27A)
   static let foot = adaptive(0x8A97A8, 0x7D8B9C)
-  static let accentUI = UIColor { traits in UIColor(hex: traits.userInterfaceStyle == .dark ? 0x8EB6FF : 0x1F5BD8) }
-  static let onAccentUI = UIColor { traits in UIColor(hex: traits.userInterfaceStyle == .dark ? 0x0E141B : 0xFFFFFF) }
+  static let accentUI = UIColor { traits in UIColor(hex: traits.userInterfaceStyle == .dark ? 0xA4D6B7 : 0x35634E) }
+  static let onAccentUI = UIColor { traits in UIColor(hex: traits.userInterfaceStyle == .dark ? 0x121B16 : 0xFFFFFF) }
 
   private static func adaptive(_ light: UInt, _ dark: UInt) -> Color {
     Color(uiColor: UIColor { traits in

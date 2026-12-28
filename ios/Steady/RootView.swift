@@ -1,3 +1,4 @@
+import NutritionKit
 import SwiftUI
 
 struct RootView: View {
@@ -12,7 +13,7 @@ struct RootView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(Theme.bg)
       } else if model.unlocked {
-        shell
+        UnifiedShell()
       } else {
         LockView()
       }
@@ -20,21 +21,42 @@ struct RootView: View {
     .tint(Theme.accent)
   }
 
-  private var shell: some View {
+}
+
+struct UnifiedShell: View {
+  @EnvironmentObject private var model: AppModel
+  @StateObject private var nutrition = NutritionBridge()
+  @StateObject private var coach = CoachStore()
+
+  var body: some View {
     VStack(spacing: 0) {
       statusLine
       ZStack {
+        EatView(bridge: nutrition)
+          .opacity(model.tab == .eat ? 1 : 0)
+          .allowsHitTesting(model.tab == .eat)
+          .accessibilityHidden(model.tab != .eat)
         switch model.tab {
+        case .eat: EmptyView()
+        case .coach: CoachView()
         case .today: TodayView()
         case .workout: WorkoutView()
         case .move: MoveView()
-        case .weight: WeightView()
+        case .weight: ProgressHub()
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       SlimTabs(tab: $model.tab)
     }
     .background(Theme.bg)
+    .environmentObject(nutrition)
+    .environmentObject(coach)
+    .onChange(of: nutrition.owner) { old, _ in
+      if old != nil { coach.clear() }
+    }
+    .onDisappear {
+      if !model.unlocked { nutrition.disconnect(); coach.clear() }
+    }
   }
 
   @ViewBuilder private var statusLine: some View {

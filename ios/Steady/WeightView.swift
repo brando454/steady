@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct CoverageCard: View {
+struct CoverageCard: View {
   @EnvironmentObject private var model: AppModel
   @State private var showAll = false
 
@@ -63,11 +63,6 @@ struct WeightView: View {
 
   var body: some View {
     ScreenStack {
-      Text("Progress")
-        .font(.system(size: 22, weight: .semibold))
-        .foregroundStyle(Theme.text)
-        .padding(.bottom, 4)
-      CoverageCard()
       Button { showBack = true } label: {
         Text("Back feel")
           .font(.system(size: 15, weight: .semibold))

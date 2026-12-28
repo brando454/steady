@@ -17,6 +17,15 @@ settings:
     ENABLE_PREVIEWS: NO
     SWIFT_STRICT_CONCURRENCY: minimal
 targets:
+  NutritionKit:
+    type: library.static
+    platform: iOS
+    sources: [NutritionKit]
+    settings:
+      base:
+        DEFINES_MODULE: YES
+        PRODUCT_MODULE_NAME: NutritionKit
+        SKIP_INSTALL: YES
   Steady:
     type: application
     platform: iOS
@@ -36,6 +45,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
     dependencies:
+      - target: NutritionKit
+      - sdk: Vision.framework
       - target: SteadyWidget
         embed: true
   SteadyWidget:
@@ -56,12 +67,26 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: "1"
+  SteadyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [SteadyTests]
+    dependencies:
+      - target: Steady
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.brando454.steady.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Steady.app/Steady"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
   Steady:
     build:
       targets:
         Steady: all
         SteadyWidget: all
+    test:
+      targets: [SteadyTests]
     run:
       config: Debug
     archive:
