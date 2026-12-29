@@ -61,3 +61,16 @@ test("Removing context leaves only the current question", async () => {
     return Response.json({choices:[{message:{content:"Example"}}]});
   },env);
 });
+test("Coach receives serving facts and must address both the pending action and advice", async () => {
+  const question = "Log my berry bowl and suggest dinner";
+  const context = "Saved serving: berry bowl, 280 kcal, 18 g protein. Draft available in Eat.";
+  await coachReply({...body,question,context}, async (_, options) => {
+    const {messages, tools} = JSON.parse(String(options?.body));
+    assert.equal(tools, undefined);
+    assert.deepEqual(JSON.parse(messages[1].content), {records:context,question});
+    for (const rule of ["every part","nothing has been saved","matching saved serving","incomplete logs"]) {
+      assert.ok(messages[0].content.includes(rule));
+    }
+    return Response.json({choices:[{message:{content:"Ready for review."}}]});
+  },env);
+});
