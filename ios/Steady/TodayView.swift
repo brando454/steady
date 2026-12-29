@@ -1,9 +1,11 @@
+import NutritionKit
 import SwiftUI
 import UIKit
 
 struct TodayView: View {
   @EnvironmentObject private var model: AppModel
-      @State private var showSettings = false
+  @EnvironmentObject private var food: NutritionBridge
+  @State private var showSettings = false
       @State private var showNote = false
       @State private var noteDraft = ""
       @State private var showQuick = false
@@ -19,7 +21,7 @@ struct TodayView: View {
         QuietButton(title: "Settings") { showSettings = true }
       }
       Text(model.today?.greeting ?? "Today")
-        .font(.system(size: 22, weight: .semibold))
+        .font(.system(.largeTitle, design: .serif))
         .foregroundStyle(Theme.text)
         .padding(.bottom, 4)
       if let goal = model.today?.weekGoal {
@@ -30,26 +32,7 @@ struct TodayView: View {
         DeloadNote(deload: deload)
       }
       if let today = model.today {
-        Card {
-          HStack(alignment: .firstTextBaseline) {
-            Text("GLUCOSE TODAY")
-              .font(.system(size: 12, weight: .semibold))
-              .tracking(0.8)
-              .foregroundStyle(Theme.muted)
-            Spacer()
-            if let reading = model.glucose, reading.shows, let mgdl = reading.mgdl {
-              Text("\(Int(mgdl.rounded())) mg/dL")
-                .font(.system(size: 15, weight: .semibold))
-            }
-          }
-          if let glucose = today.glucoseDay, !glucose.points.isEmpty {
-            DayGlucoseChart(day: glucose, framed: false)
-          } else {
-            Text("Glucose unavailable")
-              .font(.system(size: 15))
-              .foregroundStyle(Theme.muted)
-          }
-        }
+        DailyStrip()
         if let suggestion = today.suggestion {
           if suggestion.completedToday {
             CompletedTodayCard(suggestion: suggestion) {
@@ -92,8 +75,44 @@ struct TodayView: View {
             QuietButton(title: "This week") { model.tab = .workout }
           }
         }
+        Card {
+          HStack {
+            Label("Nutrition", systemImage: "fork.knife").font(.headline)
+            Spacer()
+            Button(food.owner == nil ? "Connect Eat" : "Log food") {
+              food.logMeal()
+              model.tab = .eat
+            }.frame(minHeight: 44)
+          }
+          if let day = food.today {
+            ProgressView("Protein · \(day.protein) of \(food.protein) g",
+                         value: min(1, Double(day.protein) / Double(max(1, food.protein))))
+          }
+          AskCoach(prompt: "How does my nutrition fit today's training?")
+        }
+        WaterCard()
+        Card {
+          HStack(alignment: .firstTextBaseline) {
+            Text("GLUCOSE TODAY")
+              .font(.system(size: 12, weight: .semibold))
+              .tracking(0.8)
+              .foregroundStyle(Theme.muted)
+            Spacer()
+            if let reading = model.glucose, reading.shows, let mgdl = reading.mgdl {
+              Text("\(Int(mgdl.rounded())) mg/dL")
+                .font(.system(size: 15, weight: .semibold))
+            }
+          }
+          if let glucose = today.glucoseDay, !glucose.points.isEmpty {
+            DayGlucoseChart(day: glucose, framed: false)
+          } else {
+            Text("Glucose unavailable")
+              .font(.system(size: 15))
+              .foregroundStyle(Theme.muted)
+          }
+        }
         if let behind = model.coverage?.groups.filter(\.behind).prefix(3), !behind.isEmpty {
-          Button { model.tab = .weight } label: {
+          Button { model.progressSection = 1; model.tab = .weight } label: {
             Card {
               Text("COVERAGE")
                 .font(.system(size: 12, weight: .semibold))

@@ -7,12 +7,17 @@ enum LiveLine {
     var shortName: String
   }
 
-  static func current(session: WorkoutSession, drafts: [String: SetDraft]) -> Copy? {
+  static func current(session: WorkoutSession, drafts: [String: SetDraft], selected: String? = nil) -> Copy? {
     let ordered = session.exercises.sorted {
       if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
       return ($0.supersetOrder ?? 0) < ($1.supersetOrder ?? 0)
     }
-    guard let open = nextOpen(ordered) else { return nil }
+    let chosen: (exercise: SessionExercise, set: WorkoutSet)? = selected.flatMap { id in
+      guard let ex = ordered.first(where: { $0.skipped != true && $0.sets.contains { $0.id == id } }),
+            let row = ex.sets.first(where: { $0.id == id && $0.skipped != true && $0.loggedAt == nil }) else { return nil }
+      return (ex, row)
+    }
+    guard let open = chosen ?? nextOpen(ordered) else { return nil }
     let mates = roundMates(ordered, open.exercise, open.set)
     if mates.count > 1 {
       let round = mates.map { piece($0.0, $0.1, drafts[$0.1.id], unit: false) }.joined(separator: " · ")

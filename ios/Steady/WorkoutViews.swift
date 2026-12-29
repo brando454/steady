@@ -6,8 +6,11 @@ struct WorkoutView: View {
   var body: some View {
     NavigationStack(path: $model.workoutPath) {
       ScreenStack {
-        Text("This week")
-          .font(.system(size: 22, weight: .semibold))
+        HStack {
+          Text("Train").font(.system(.largeTitle, design: .serif))
+          Spacer()
+          Button("Mobility") { model.tab = .move }
+        }
           .foregroundStyle(Theme.text)
           .padding(.bottom, 4)
         if let week = model.week {

@@ -42,3 +42,25 @@ jobs:
         if: success() || failure()
       - run: npm run build
         if: success() || failure()
+  offline-replay:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Replay an offline workout using a local URL fixture
+        run: |
+          swiftc ios/Steady/{APIClient,Outbox,Models,LiveLine}.swift ios/ci/ReplayTests.swift -o "$RUNNER_TEMP/replay"
+          "$RUNNER_TEMP/replay"
+  simulator:
+    runs-on: macos-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the combined app on iPhone
+        working-directory: ios
+        run: |
+          set -eo pipefail
+          brew install xcodegen
+          xcodegen generate
+          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,ds in json.load(sys.stdin)["devices"].items() if "iOS" in k for d in ds if d["name"].startswith("iPhone")))')
+          xcodebuild -project Steady.xcodeproj -scheme Steady -destination "platform=iOS Simulator,id=$ID" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test

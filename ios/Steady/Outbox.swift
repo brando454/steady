@@ -15,6 +15,7 @@ struct LocalAction: Codable {
   var swapExerciseId: String?
   var scope: String?
   var customName: String?
+  var recordedAt: String? = nil
 }
 
 struct LocalWorkout: Codable, Identifiable {
@@ -45,7 +46,8 @@ enum SyncEngine {
     if let existing = local.serverSessionId {
       session = try await api.session(existing)
     } else {
-      session = try await api.startSession(dayId: local.dayId)
+      session = try await api.startSession(dayId: local.dayId, place: local.session.place ?? "gym",
+                                           startedAt: local.session.startedAt, requestId: local.id)
       local.serverSessionId = session.id
       if local.idMap.isEmpty { mapInitially(&local, server: session) }
       save(local)
@@ -89,7 +91,9 @@ enum SyncEngine {
       return try await ignoringConflict { try await api.patchSet(serverSet, body: body(action)) }
     case "log":
       guard let setId = action.setId, let serverSet = local.idMap[setId] else { return session }
-      return try await ignoringConflict { try await api.logSet(serverSet, body: body(action)) }
+      var payload = body(action)
+      if let time = action.recordedAt { payload["loggedAt"] = AnyEncodable(time) }
+      return try await ignoringConflict { try await api.logSet(serverSet, body: payload) }
     case "skip", "unskip":
       guard let serverSession = local.serverSessionId else { return session }
       if action.scope == "set" {
@@ -147,7 +151,7 @@ enum SyncEngine {
       return next
     case "finish":
       guard let serverSession = local.serverSessionId else { return session }
-      return try await api.finish(serverSession)
+      return try await api.finish(serverSession, completedAt: action.recordedAt)
     default:
       return session
     }
