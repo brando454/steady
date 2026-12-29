@@ -74,3 +74,18 @@ test("Coach receives serving facts and must address both the pending action and 
     return Response.json({choices:[{message:{content:"Ready for review."}}]});
   },env);
 });
+
+test("Coach model override is isolated and defaults to the existing model", async () => {
+  for (const [override, expected] of [[" coach-test ", "coach-test"], [" ", "shared-test"]]) {
+    const reply = await coachReply(body, async (_, options) => {
+      const request = JSON.parse(String(options?.body));
+      assert.equal(request.model, expected);
+      assert.equal(request.store, false);
+      for (const rule of ["actual logged sets", "reported outcome", "different equipment", "user correction"]) {
+        assert.ok(request.messages[0].content.includes(rule));
+      }
+      return Response.json({choices:[{message:{content:"Try one rep."}}]});
+    }, {...env, AI_MODEL:"shared-test", COACH_MODEL:override});
+    assert.equal(reply.reply,"Try one rep.");
+  }
+});
