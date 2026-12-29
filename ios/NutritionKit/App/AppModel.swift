@@ -1436,7 +1436,15 @@ final class AppModel: ObservableObject {
             composerItems[index].error = "Enter an amount above 0 g, or remove this row."
         }
         guard !composerItems.contains(where: { !$0.estimating && $0.grams <= 0 && $0.error != nil }) else { return }
-        let ingredients = ready.flatMap(\.loggedIngredients).filter { $0.grams > 0 }
+        let ingredients = ready.flatMap(\.loggedIngredients)
+        guard !ingredients.isEmpty, ingredients.allSatisfy({ $0.totalsOnly || $0.grams > 0 }) else {
+            toast("Check the portion size before logging.")
+            return
+        }
+        if save && ingredients.contains(where: { $0.totalsOnly }) {
+            toast("Recipes need gram weights. Log this meal without saving a recipe.")
+            return
+        }
         if log, !allowDuplicate, warnDuplicate(items: ingredients, date: viewDay, slot: mealSlot, retry: { [weak self] in
             Task { await self?.commitComposer(log: log, save: save, title: title, servings: servings, allowMissing: allowMissing, allowDuplicate: true) }
         }) { return }

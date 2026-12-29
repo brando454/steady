@@ -90,3 +90,47 @@ public struct EatView: View {
             }
     }
 }
+
+public struct CoachServing {
+    fileprivate let item: QuickAddItem
+    fileprivate let slot: MealSlot
+    fileprivate let owner: String
+    fileprivate let date: String
+    public var title: String { "\(item.name) · \(slot.title)" }
+    public var detail: String { "1 serving · " + item.detail }
+
+    static func match(_ question: String, library: [QuickAddItem], owner: String) -> CoachServing? {
+        func words(_ text: String) -> [String] {
+            text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        }
+        let tokens = words(question)
+        guard let verb = tokens.firstIndex(where: { ["log","add"].contains($0) }),
+              tokens.prefix(verb).allSatisfy({ ["please","can","you","could"].contains($0) }),
+              !tokens.contains("yesterday"), !tokens.contains("tomorrow") else { return nil }
+        let request = tokens.dropFirst(verb + 1).prefix { $0 != "and" }
+        let slots = MealSlot.allCases.filter { request.contains($0.rawValue) }
+        guard slots.count == 1, let slot = slots.first else { return nil }
+        let name = request.filter { !["a","an","my","one","1","for","as","to","today",slot.rawValue].contains($0) }
+        let matches = library.filter { !$0.hidden && !$0.items.isEmpty && words($0.name) == name }
+        guard !name.isEmpty, matches.count == 1, let item = matches.first else { return nil }
+        return CoachServing(item: item, slot: slot, owner: owner, date: localDayString())
+    }
+}
+
+extension NutritionBridge {
+    public func serving(for question: String) -> CoachServing? {
+        guard let owner, owner == model.user?.id, model.phase == .ready else { return nil }
+        return CoachServing.match(question, library: model.quickAddLibrary.isEmpty ? model.quickAdds : model.quickAddLibrary, owner: owner)
+    }
+
+    public func prepare(_ serving: CoachServing) -> Bool {
+        guard model.phase == .ready, owner == serving.owner, model.user?.id == owner,
+              serving.date == localDayString(), !model.hasMealDraft else { return false }
+        if !model.viewingToday {
+            model.viewDay = localDayString()
+            Task { await model.refreshDay() }
+        }
+        model.adjustQuickAdd(serving.item, slot: serving.slot)
+        return true
+    }
+}

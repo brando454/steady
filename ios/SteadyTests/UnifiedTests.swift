@@ -125,3 +125,17 @@ final class UnifiedTests: XCTestCase {
     XCTAssertTrue(context.hasSuffix("\nRecent chat\nMe: Plan?\nCoach: Start with a warm-up."))
   }
 }
+
+extension UnifiedTests {
+  func testClosedWeekExcludesOpenAndCurrentWorkouts() throws {
+    let now = try XCTUnwrap(ISO8601DateFormatter().date(from:"2026-12-28T16:00:00Z"))
+    func row(_ day: String, _ done: Bool) -> HistoryItem {
+      HistoryItem(id: day, name:"Workout",date:day,dateLabel:day,weekday:"",durationLabel:"",prCount:2,finished:done)
+    }
+    let week = CoachWeek(now: now, history: [row("2026-12-20",true),row("2026-12-21",true),row("2026-12-26",false),row("2026-12-27",true),row("2026-12-28",true)], days:nil,target:100)
+    XCTAssertEqual(week.start,"2026-12-21")
+    XCTAssertEqual(week.end,"2026-12-27")
+    XCTAssertTrue(week.training.contains("2 workouts finished · 4 PRs"))
+    XCTAssertTrue(week.nutrition.contains("unavailable"))
+  }
+}

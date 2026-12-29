@@ -6,6 +6,7 @@ import NutritionKit
     let id = UUID()
     let question: String
     let reply: String
+    var serving: CoachServing? = nil
     var shared = true
     var topics: Set<CoachFacts.Topic> = []
   }
@@ -48,7 +49,7 @@ import NutritionKit
   }
 
   @discardableResult
-  func send(automatic: Bool, facts: (Set<CoachFacts.Topic>) -> String,
+  func send(automatic: Bool, serving: CoachServing? = nil, facts: (Set<CoachFacts.Topic>) -> String,
             request: @escaping @MainActor (String, String) async throws -> String) -> Task<Void, Never>? {
     guard valid else { return nil }
     let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -66,7 +67,7 @@ import NutritionKit
       do {
         let reply = try await request(question, details)
         guard current == revision else { return }
-        history.append(Exchange(question: question, reply: reply, shared: automatic, topics: topics))
+        history.append(Exchange(question: question, reply: reply, serving: automatic ? serving : nil, shared: automatic, topics: topics))
       } catch {
         guard current == revision else { return }
         if draft.isEmpty { draft = question } else { failed = question }
@@ -101,7 +102,7 @@ enum CoachFacts {
     if mentions("workout","workouts","lift","lifting","gym","train","training","exercise","exercises","sets","set","reps","pr","strength","warm","warmup","press","squat","squats","leg","legs","chest","arms","cardio","recovery","mobility","routine","session","split","deadlift","bench","run","rest","shoulders","pull","push","lifts","rep","pullups","rows","curls","pushups","plank","lunges","glutes","triceps","biceps","back","core","abs","muscle","muscles","dumbbell","barbell","machines","running") {
       result.insert(.training)
     }
-    if mentions("food","eat","ate","eating","meal","meals","dinner","lunch","breakfast","snack","protein","carbs","fat","calories","calorie","kcal","fiber","macros","nutrition","diet","fuel","hungry","targets","intake") {
+    if question.lowercased().hasPrefix("log ") || mentions("food","eat","ate","eating","meal","meals","dinner","lunch","breakfast","snack","protein","carbs","fat","calories","calorie","kcal","fiber","macros","nutrition","diet","fuel","hungry","targets","intake") {
       result.insert(.food)
     }
     if mentions("scale","weigh","weighing","bodyweight","weight","pounds","lbs","recomp","cut","bulk") &&
@@ -219,7 +220,11 @@ struct CoachView: View {
   @State private var details = false
   @AppStorage("coach.autoContext") private var automatic = true
   @FocusState private var composing: Bool
-  private var summary: String { CoachFacts.summary(model, food, goal: goal) }
+  private var week: CoachWeek {
+    CoachWeek(history: model.history, days: food.days, target: food.protein)
+  }
+  @State private var opened: UUID?
+  @State private var draftConflict = false
   private var today: Today? { model.today?.date == model.civilToday ? model.today : nil }
 
   var body: some View {
@@ -237,14 +242,27 @@ struct CoachView: View {
         DailyStrip()
         insights
         Card {
-          DisclosureGroup("Weekly check-in & goals", isExpanded: $details) {
-            VStack(alignment: .leading, spacing: 14) {
-              TextField("What are you working toward?", text: $goal, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-              Text(summary).font(.subheadline).textSelection(.enabled)
-              ShareLink(item: summary) { Label("Share summary", systemImage: "square.and.arrow.up") }
-              Text("You can paste this into your ChatGPT project. Chats here stay separate.").font(.caption)
-            }.padding(.top, 12)
+          let review = week
+          VStack(alignment: .leading, spacing: 10) {
+            Text(review.heading).font(.headline)
+            Text(review.training).font(.subheadline)
+            Text(review.nutrition).font(.subheadline)
+            Divider()
+            Text("Try this week").font(.headline).foregroundStyle(Theme.accent)
+            Text(review.experiment)
+            DisclosureGroup("Personalize your check-in", isExpanded: $details) {
+              VStack(alignment: .leading, spacing: 12) {
+                TextField("Goal, schedule or preferences", text: $goal, axis: .vertical)
+                  .textFieldStyle(.roundedBorder)
+                if automatic {
+                  Button("Plan my week with Coach") {
+                    coach.draft = "Review last week against my goal. What should I keep and what one change should I try this week? Give me a way to measure it."
+                    composing = true
+                  }.disabled(coach.busy)
+                }
+                ShareLink(item: review.report) { Label("Share check-in", systemImage: "square.and.arrow.up") }
+              }.padding(.top, 12)
+            }
           }
         }
         if !coach.history.isEmpty {
@@ -256,7 +274,26 @@ struct CoachView: View {
           ForEach(coach.history) { item in
             Text(item.question).padding(14).background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 18))
               .frame(maxWidth: .infinity, alignment: .trailing)
-            Card { Text(item.reply).textSelection(.enabled) }.id(item.id)
+            Card {
+              VStack(alignment: .leading, spacing: 12) {
+                Text(item.reply).textSelection(.enabled)
+                if automatic, item.id == coach.history.last?.id, let serving = item.serving {
+                  Divider()
+                  Text(serving.title).bold()
+                  Text(serving.detail).font(.subheadline)
+                  if opened != item.id {
+                    Button("Review in Eat") {
+                      if food.prepare(serving) { opened = item.id; model.tab = .eat }
+                      else { draftConflict = true }
+                    }.buttonStyle(.borderedProminent)
+                    if draftConflict {
+                      Text("Check Eat for an existing draft or ask again for today. Nothing was added.").font(.caption)
+                      Button("Open Eat") { model.tab = .eat }
+                    }
+                  } else { Text("Opened in Eat. Check the diary for saved meals.").font(.caption) }
+                }
+              }
+            }.id(item.id)
           }
         }
         if let pending = coach.pending {
@@ -356,8 +393,18 @@ struct CoachView: View {
     guard coach.valid else { return }
     composing = false
     let api = model.api
-    coach.send(automatic: automatic, facts: { topics in
-      CoachFacts.summary(model, food, goal: goal, topics: topics)
+    draftConflict = false
+    let serving = automatic ? food.serving(for: coach.draft) : nil
+    coach.send(automatic: automatic, serving: serving, facts: { topics in
+      var lines: [String] = []
+      if let serving {
+        lines.append("Matched serving for today: \(serving.title), \(serving.detail). Review in Eat button available. Unsaved.")
+      }
+      if topics.contains(.food) && topics.contains(.training) && coach.draft.lowercased().contains("week") {
+        lines.append(week.report)
+      }
+      lines.append(CoachFacts.summary(model, food, goal: goal, topics: topics))
+      return lines.joined(separator: "\n")
     }, request: { question, context in
       try await api.askCoach(question: question, context: context)
     })
@@ -382,7 +429,7 @@ struct CoachView: View {
             Text("Auto context").tag(true)
             Text("Question only").tag(false)
           }
-          Text("Auto includes goals, relevant training, food or weight summaries, and up to three recent exchanges.")
+          Text("Auto includes goals, relevant training, food or weight summaries, matching servings, and up to three recent exchanges.")
         } label: {
           Label(automatic ? "Auto context" : "Question only", systemImage: automatic ? "sparkles" : "lock")
             .font(.caption.bold()).frame(minHeight: 32)

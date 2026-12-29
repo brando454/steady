@@ -190,16 +190,15 @@ struct ComposerItem: Identifiable, Hashable {
         let factor = basisAmount > 0 ? amount / basisAmount : 1
         let alone = ingredients.count == 1
         return ingredients.map { item in
-            Ingredient(
-                name: item.name,
-                grams: round1(item.grams * factor),
-                nutrients: item.nutrients.scaled(by: factor),
-                source: item.source,
-                quantity: alone ? measure.quantity : item.quantity,
-                unit: alone ? measure.unit : item.unit,
-                edited: edited,
-                foodRef: alone ? foodRef : item.foodRef
-            )
+            var scaled = item
+            if !item.totalsOnly { scaled.grams = round1(item.grams * factor) }
+            scaled.nutrients = item.nutrients.scaled(by: factor)
+            if alone {
+                scaled.quantity = measure.quantity
+                scaled.unit = measure.unit
+                scaled.foodRef = foodRef ?? item.foodRef
+            }
+            return scaled
         }
     }
 
