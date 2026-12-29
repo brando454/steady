@@ -99,7 +99,7 @@ enum CoachFacts {
     let words = Set(question.lowercased().split { !$0.isLetter }.map(String.init))
     func mentions(_ terms: String...) -> Bool { !words.isDisjoint(with: terms) }
     var result: Set<Topic> = []
-    if mentions("workout","workouts","lift","lifting","gym","train","training","exercise","exercises","sets","set","reps","pr","strength","warm","warmup","press","squat","squats","leg","legs","chest","arms","cardio","recovery","mobility","routine","session","split","deadlift","bench","run","rest","shoulders","pull","push","lifts","rep","pullups","rows","curls","pushups","plank","lunges","glutes","triceps","biceps","back","core","abs","muscle","muscles","dumbbell","barbell","machines","running") {
+    if mentions("progression","progressive","plateau","workout","workouts","lift","lifting","gym","train","training","exercise","exercises","sets","set","reps","pr","strength","warm","warmup","press","squat","squats","leg","legs","chest","arms","cardio","recovery","mobility","routine","session","split","deadlift","bench","run","rest","shoulders","pull","push","lifts","rep","pullups","rows","curls","pushups","plank","lunges","glutes","triceps","biceps","back","core","abs","muscle","muscles","dumbbell","barbell","machines","running") {
       result.insert(.training)
     }
     if question.lowercased().hasPrefix("log ") || mentions("food","eat","ate","eating","meal","meals","dinner","lunch","breakfast","snack","protein","carbs","fat","calories","calorie","kcal","fiber","macros","nutrition","diet","fuel","hungry","targets","intake") {
@@ -216,6 +216,10 @@ struct CoachView: View {
   @EnvironmentObject private var food: NutritionBridge
   @EnvironmentObject private var coach: CoachStore
   @AppStorage("coach.goal") private var goal = ""
+  @AppStorage("coach.preferences") private var preferences = ""
+  @AppStorage("coach.focus") private var focuses = Data()
+  @State private var memory = false
+  @State private var logs: [LiftLog] = []
   @State private var settings = false
   @State private var details = false
   @AppStorage("coach.autoContext") private var automatic = true
@@ -233,6 +237,9 @@ struct CoachView: View {
         HStack {
           Text("Coach").font(.system(.largeTitle, design: .serif))
           Spacer()
+          Button { memory = true } label: {
+            Image(systemName: "person.crop.circle").frame(width: 44, height: 44)
+          }.accessibilityLabel("Coach memory")
           Button { settings = true } label: {
             Image(systemName: "gearshape").frame(width: 44, height: 44)
           }.accessibilityLabel("Settings")
@@ -248,8 +255,8 @@ struct CoachView: View {
             Text(review.training).font(.subheadline)
             Text(review.nutrition).font(.subheadline)
             Divider()
-            Text("Try this week").font(.headline).foregroundStyle(Theme.accent)
-            Text(review.experiment)
+            FocusPanel(week: Boise.weekStart(model.civilToday), suggestion: review.experiment)
+              .id(Boise.weekStart(model.civilToday))
             DisclosureGroup("Personalize your check-in", isExpanded: $details) {
               VStack(alignment: .leading, spacing: 12) {
                 TextField("Goal, schedule or preferences", text: $goal, axis: .vertical)
@@ -312,7 +319,18 @@ struct CoachView: View {
     }
     .safeAreaInset(edge: .bottom) { composer }
     .sheet(isPresented: $settings) { SettingsView() }
-    .task { await model.loadHistory() }
+    .sheet(isPresented: $memory) { CoachPreferences() }
+    .task(id: model.civilToday) {
+      logs = []
+      await model.loadHistory()
+      let recent = (model.history ?? []).filter { $0.finished }.sorted { $0.date > $1.date }.prefix(8)
+      for row in recent {
+        guard !Task.isCancelled else { return }
+        guard let workout = try? await model.api.session(row.id), workout.id == row.id else { continue }
+        guard !Task.isCancelled else { return }
+        logs += LiftLog.extract(workout, date: row.date)
+      }
+    }
   }
 
   private var hero: some View {
@@ -351,6 +369,10 @@ struct CoachView: View {
     Card {
       Text("What I noticed").font(.system(.title2, design: .serif))
       let tomorrow = CoachFacts.schedule(model.program, on: Date(), offset: 1)
+      if let trend = logs.lazy.compactMap({ $0.comparison(in: logs) }).first {
+        Text(trend).font(.subheadline)
+        suggestion("Plan my next sets", "Based on these logged sets, what should I aim for next time? " + trend)
+      }
       if let plan = tomorrow.template {
         VStack(alignment: .leading, spacing: 5) {
           Text("Tomorrow’s usual session").font(.caption.bold()).foregroundStyle(Theme.muted)
@@ -375,7 +397,7 @@ struct CoachView: View {
       }
       ScrollView(.horizontal, showsIndicators: false) {
         HStack {
-          suggestion("My week", "Review my last seven days. What one change would help most?")
+          suggestion("My week", "Review last week and my saved focus. What one change would help most?")
           suggestion("Next meal", "What meal would fit my remaining targets?")
           suggestion("Training", "How should I approach my next workout?")
           Button("Open Eat") { model.tab = .eat }.padding(12)
@@ -403,7 +425,19 @@ struct CoachView: View {
       if topics.contains(.food) && topics.contains(.training) && coach.draft.lowercased().contains("week") {
         lines.append(week.report)
       }
-      lines.append(CoachFacts.summary(model, food, goal: goal, topics: topics))
+      if !preferences.isEmpty { lines.append("Preferences: " + preferences.prefix(500)) }
+      let question = coach.draft.lowercased()
+      if question.contains("week") || question.contains("focus") || question.contains("check-in") {
+        lines += CoachFocus.read(focuses).prefix(2).map { "Saved focus and self-report: " + $0.record }
+      }
+      let summary = CoachFacts.summary(model, food, goal: goal, topics: topics)
+      lines.append(summary)
+      if topics.contains(.training) {
+        let offset = question.contains("tomorrow") ? 1 : 0
+        let plan = CoachFacts.schedule(model.program, on: Date(), offset: offset)
+        let preferred = Set(plan.template?.exercises.map(\.exerciseId) ?? [])
+        lines.insert(LiftLog.context(logs, question: question, preferred: preferred), at: min(1,lines.count))
+      }
       return lines.joined(separator: "\n")
     }, request: { question, context in
       try await api.askCoach(question: question, context: context)
@@ -429,7 +463,7 @@ struct CoachView: View {
             Text("Auto context").tag(true)
             Text("Question only").tag(false)
           }
-          Text("Auto includes goals, relevant training, food or weight summaries, matching servings, and up to three recent exchanges.")
+          Text("Auto includes goals, preferences, relevant weekly reflections, logged sets, training, food or weight summaries, matching servings, and up to three recent exchanges.")
         } label: {
           Label(automatic ? "Auto context" : "Question only", systemImage: automatic ? "sparkles" : "lock")
             .font(.caption.bold()).frame(minHeight: 32)

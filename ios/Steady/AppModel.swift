@@ -180,6 +180,8 @@ final class AppModel: ObservableObject {
     api.token = nil
     KeychainStore.clear()
     UserDefaults.standard.removeObject(forKey: "coach.goal")
+    UserDefaults.standard.removeObject(forKey: "coach.preferences")
+    UserDefaults.standard.removeObject(forKey: "coach.focus")
     tab = .coach
     unlocked = false
     glucoseTask?.cancel()
